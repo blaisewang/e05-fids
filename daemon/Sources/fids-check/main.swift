@@ -1,0 +1,217 @@
+import CBadge
+@testable import FIDSCore
+import Foundation
+
+func expect(_ ok: Bool, _ what: String, line: Int = #line) { if !ok { print("FAIL line \(line): \(what)"); exit(1) } }
+func equal<T: Equatable>(_ a: T, _ b: T, line: Int = #line) { if a != b { print("FAIL line \(line): \(a) != \(b)"); exit(1) } }
+
+func feed(_ d: Data) -> [(command: UInt8, body: Data)] {
+    var out = [UInt8](repeating: 0, count: 1024), p = Wire.Parser()
+    let n = [UInt8](d).withUnsafeBufferPointer { sim_feed($0.baseAddress, UInt32($0.count), &out, 1024) }
+    return p.feed(Data(out.prefix(Int(n))))
+}
+func reset() { sim_reset(); equal([UInt8](feed(Wire.frame(Wire.Command.hello))[0].body), [2, 30, 1]) }
+/// Uploads through the firmware's receiver the way Link does. Returns the commit code.
+func deliver(_ payload: Data, packet: Int = 244, damage: Bool = false) -> UInt8 {
+    var last: (command: UInt8, body: Data)?
+    var frames = Wire.upload(payload, chunk: packet - 8)
+    if damage { frames[frames.count - 1] = Wire.frame(Wire.Command.commit, Data(count: 4)) }
+    for f in frames {
+        for at in stride(from: 0, to: f.count, by: packet) { for r in feed(Data(f[at..<min(at + packet, f.count)])) { last = r } }
+    }
+    guard let last, last.command == Wire.Command.commit else { return 255 }
+    return last.body.first!
+}
+func row(_ i: Int) -> [String] {
+    var c = [CChar](repeating: 0, count: 256)
+    sim_row(Int32(i), &c, 256)
+    return String(cString: c).components(separatedBy: "|")
+}
+func text(_ s: String, _ n: Int) -> String { var d = Data(); d.field(s, n); equal(d.count, n); return String(decoding: d.prefix { $0 != 0 }, as: UTF8.self) }
+
+if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "live" {
+    // Real downloads, through the firmware's parser and renderer, to PPM pictures.
+    for provider in ["hkg", "tpe", "aerodatabox"] {           // the last one spends one call of the RapidAPI quota
+        var c = Config(); c.provider = provider
+        let now = Date(), s = try await makeProvider(c).fetch(now: now)
+        reset()
+        let payload = s.payload(c, now: now)
+        equal(deliver(payload), 0)
+        equal(Int(sim_flights()), s.current(c, now: now).count)
+        print("\(provider): \(s.flights.count) listed, \(sim_flights()) on the badge, \(payload.count) bytes, first \(sim_flights() > 0 ? row(0).joined(separator: "|") : "-")")
+        for r in sim_flights() > 0 ? [-1, 0, 3] : [-1] {
+            var px = [UInt16](repeating: 0, count: 360 * 360)
+            sim_render(Int32(r), &px)
+            var ppm = Data("P6 360 360 255\n".utf8)
+            for v in px { ppm.append(contentsOf: [UInt8(Int(v >> 11) * 255 / 31), UInt8(Int(v >> 5 & 63) * 255 / 63), UInt8(Int(v & 31) * 255 / 31)]) }
+            try ppm.write(to: URL(fileURLWithPath: CommandLine.arguments[2]).appendingPathComponent("live-\(provider)-\(r + 1).ppm"))
+        }
+    }
+    exit(0)
+}
+
+// Text fields
+equal(text("Zürich", 24), "Zurich"); equal(text("São Paulo", 24), "Sao Paulo")
+equal(text("Ho Chi Minh City International", 24), "Ho Chi Minh City"); equal(text("ABCDEFGHIJ", 5), "ABCDE"); equal(text("", 4), ""); equal(text("東京\n", 24).isEmpty, false)
+
+// Hong Kong feed: every status wording seen live
+let hkg = """
+[{"date":"2026-12-29","arrival":false,"cargo":false,"list":[
+{"time":"08:30","flight":[{"no":"CX 564","airline":"CPA"},{"no":"JL 7054","airline":"JAL"}],"status":"Dep 08:39","statusCode":null,"destination":["TPE","KIX"],"terminal":"T1","aisle":"E","gate":"65"},
+{"time":"23:50","flight":[{"no":"SQ 899","airline":"SIA"}],"status":"Est at 00:20 (30/12/2026)","statusCode":null,"destination":["SIN"],"terminal":"T1","aisle":"A","gate":"41"},
+{"time":"20:00","flight":[{"no":"UO 1","airline":"HKE"},{"no":"CX 2","airline":"CPA"},{"no":"QR 3","airline":"QTR"},{"no":"BA 4","airline":"BAW"}],"status":"Est at 20:05","statusCode":null,"destination":["NRT"],"terminal":"T2","aisle":"R","gate":"201"},
+{"time":"20:10","flight":[{"no":"EK 383","airline":"UAE"}],"status":"Final Call","statusCode":null,"destination":["DXB"],"terminal":"T1","aisle":"J","gate":"29"},
+{"time":"20:20","flight":[{"no":"LH 797","airline":"DLH"}],"status":"Cancelled","statusCode":null,"destination":["FRA"],"terminal":"T1","aisle":"E","gate":null},
+{"time":"20:20","flight":[{"no":"AF 185","airline":"AFR"}],"status":"Boarding Soon","statusCode":null,"destination":["CDG"],"terminal":"T1","aisle":"G","gate":"1"},
+{"time":"20:20","flight":[{"no":"QF 128","airline":"QFA"}],"status":null,"statusCode":null,"destination":["SYD"],"terminal":"T1","aisle":"G","gate":""}]}]
+"""
+let days = try JSONDecoder().decode([HongKong.Day].self, from: Data(hkg.utf8))
+let flights = HongKong.parse(days + days, cities: ["SIN": "Singapore/SIN"], airlines: ["SIA": "Singapore Airlines"])
+equal(flights.count, 7)
+equal(flights.map(\.status), [.departed, .delayed, .estimated, .finalCall, .cancelled, .boardingSoon, .scheduled])
+equal(flights[0].place, "KIX"); equal(flights[0].footnote, "VIA TPE"); equal(flights[2].footnote, "CX2 QR3")
+equal(flights[1].estimated!.timeIntervalSince(flights[1].scheduled), 1800); equal(flights[1].city, "Singapore"); equal(flights[3].city, "DXB")
+
+// Taoyuan: Big5, code shares folded onto the operating flight
+let big5 = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.big5.rawValue)))
+let tpe = """
+2,D,AA,美國航空              ,8366,D12,2026/12/28,00:05:00,2026/12/28,00:25:15,SFO,San Francisco,舊金山,出發DEPARTED           ,        ,,,,   ,9   
+2,D,JX,星宇航空              ,  12,D12,2026/12/28,00:05:00,2026/12/28,00:25:15,SFO,San Francisco/Intl,舊金山,出發DEPARTED           ,A350-100,,,,   ,9   
+1,D,CI,中華航空              , 100, D5,2026/12/28,09:00:00,2026/12/28,09:40:00,NRT,Tokyo-Narita,東京成田,時間更改SCHEDULE CHANGE,A350-900,,,,   ,6   
+1,A,Z2,菲亞航                , 128, A9,2026/12/28,00:00:00,2026/12/28,00:21:20,MNL,Manila,馬尼拉,已到ARRIVED            ,A320-216,,,,03 ,    
+"""
+let raw = tpe.data(using: big5)!, out = Taoyuan.parse(raw)
+equal(out.map(\.number), ["JX12", "CI100"]); equal(out[0].footnote, "AA8366"); equal(out[0].city, "San Francisco");  // arrival lines are skipped
+ equal(out[1].status, .delayed); equal(out[1].airline, "China Airlines")
+
+// External command and configuration
+let custom = try CommandProvider.parse(Data(#"{"airport":"SIN","name":"Singapore","timezone":"Asia/Singapore","flights":[{"scheduled":"2026-12-29T20:15:00+08:00","number":"SQ 12","place":"LAX","gate":"A1","status":"Boarding"}]}"#.utf8), now: Date())
+equal(custom.name, "SINGAPORE  SIN"); equal(custom.flights[0].number, "SQ12"); equal(custom.flights[0].status, .boarding)
+expect((try? CommandProvider.parse(Data(#"{"airport":"SIN","timezone":"Asia/Singapore","flights":[{"scheduled":"2026-12-29T20:15:00+08:00","number":"SQ 12","place":"LAX","status":"Lost"}]}"#.utf8), now: Date())) == nil, "unknown status must be refused")
+equal(Config().provider, "aerodatabox"); equal(Config().airport, "PEK"); equal(Config().fallback, "hkg"); equal(Config().refreshSeconds, 1800)
+let partial = try JSONDecoder().decode(Config.self, from: Data(#"{"provider":"tpe","refreshSeconds":1,"airlines":["ci"]}"#.utf8))
+equal(partial.screenSeconds, 60); equal(partial.refreshSeconds, 30); equal(partial.airlines, ["CI"]); equal(partial.pageSeconds, 12)
+equal(try JSONDecoder().decode(Config.self, from: JSONEncoder().encode(Config())), Config())
+
+// AeroDataBox: a cut-down real answer for PEK
+func leg(_ number: String, _ share: String, _ status: String, _ time: String, _ revised: String, _ to: String, _ gate: String?, _ desk: String = "JK", airline: String = #"{"name":"Air China","iata":"CA"}"#) -> String {
+    #"{"departure":{"scheduledTime":{"utc":"2026-12-30 \#(time)Z","local":"2026-12-30 11:25+08:00"},"revisedTime":{"utc":"2026-12-30 \#(revised)Z","local":""},"terminal":"3","checkInDesk":"\#(desk)",\#(gate.map { #""gate":"\#($0)","# } ?? "")"quality":["Basic","Live"]},"arrival":{"airport":\#(to),"quality":[]},"number":"\#(number)","status":"\#(status)","codeshareStatus":"\#(share)","isCargo":false,"airline":\#(airline)}"#
+}
+let sha = #"{"iata":"SHA","name":"Shanghai"}"#, op = "IsOperator", cs = "IsCodeshared"
+let pek = "{\"departures\":[" + [
+    leg("ZH 1857", cs, "Departed", "03:25", "03:39", #"{"name":"Jiaxing Nanhu"}"#, "C13"), leg("CA 1857", op, "Departed", "03:25", "03:39", #"{"name":"Jiaxing Nanhu"}"#, "C13"),
+    leg("MU 5110", op, "GateClosed", "04:00", "04:00", sha, "36", "E01-E22G01-G10", airline: #"{"name":"China Eastern","iata":"MU"}"#), leg("HO 5325", cs, "GateClosed", "04:00", "04:00", sha, "36"), leg("MU 5110", op, "GateClosed", "04:00", "04:00", sha, "36"),
+    leg("MU 5118", op, "Expected", "08:00", "08:00", sha, nil), leg("CA 1517", op, "Expected", "08:00", "08:20", sha, nil), leg("ZH 1517", cs, "Expected", "08:00", "08:20", sha, nil),
+    leg("HU 7237", op, "Expected", "08:05", "08:10", #"{"iata":"XIY","name":"Xianyang"}"#, "20", "", airline: #"{"name":"Hainan","iata":"HU"}"#),
+    leg("ET 605", op, "Canceled", "08:10", "08:40", #"{"iata":"ADD","name":"Addis Ababa"}"#, nil, "101-110", airline: #"{"name":"Ethicpian  Airlines"}"#),
+    leg("CA 1", op, "CanceledUncertain", "08:15", "08:15", sha, "1"), leg("CA 2", op, "Boarding", "08:16", "08:16", sha, "2")].joined(separator: ",") + "]}"
+let noon = format("yyyy-MM-dd HH:mm", TimeZone(identifier: "UTC")!).date(from: "2026-12-30 04:00")!
+let beijing = try AeroDataBox.parse(Data(pek.utf8), airport: "PEK", now: noon), b = beijing.flights
+equal(b.map(\.number), ["CA1857", "MU5110", "MU5118", "CA1517", "HU7237", "ET605", "CA1", "CA2"])
+equal(b.map(\.status), [.departed, .gateClosed, .scheduled, .delayed, .estimated, .cancelled, .scheduled, .boarding])
+equal(b.map(\.footnote).prefix(3), ["ZH1857", "HO5325", "DATA AERODATABOX"])
+equal(b[0].place, "---"); equal(b[0].city, "Jiaxing Nanhu"); equal(b[1].desk, "EG"); equal(b[1].terminal, "T3"); equal(b[1].airline, "China Eastern")
+equal(b[4].city, "Xi'an"); equal(b[4].airline, "Hainan Airlines"); equal(b[5].desk, "101"); equal(b[5].airline, "Ethiopian Airlines"); equal(b[5].estimated, nil)
+equal(beijing.zone.secondsFromGMT(), 28800); equal(AeroDataBox.offset("2026-12-30 11:25-03:30")?.secondsFromGMT(), -12600)
+equal(try AeroDataBox.parse(Data("{}".utf8), airport: "PEK", now: noon).flights.count, 0)
+
+// Keys: even use, quota, refusal, fallback, recovery. Nothing here goes to the network.
+let box = FileManager.default.temporaryDirectory.appendingPathComponent("fids-check-\(UUID().uuidString)"), keyBox = box.appendingPathComponent("keys"), stateFile = box.appendingPathComponent("state/quota.json")
+try FileManager.default.createDirectory(at: keyBox, withIntermediateDirectories: true)
+defer { try? FileManager.default.removeItem(at: box) }
+func addKey(_ name: String, _ text: String, mode: Int = 0o600) throws {
+    let u = keyBox.appendingPathComponent(name)
+    try Data(text.utf8).write(to: u)
+    try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: u.path)
+}
+nonisolated(unsafe) var units = ["alpha": 8, "beta": 8], calls = [String](), answer: [String: Int] = [:]
+struct Spare: Provider { func fetch(now: Date) async throws -> Schedule { Schedule(iata: "HKG", name: "", zone: HongKong.zone, flights: [], fetched: now) } }
+func box(_ fallback: Provider? = Spare()) -> AeroDataBox {
+    AeroDataBox(airport: "PEK", fallback: fallback, ring: { KeyRing(directory: keyBox, stateURL: stateFile) }, send: { r in
+        let key = r.value(forHTTPHeaderField: "x-rapidapi-key")!
+        calls.append(key)
+        expect(!r.url!.absoluteString.contains(key), "key in the address")
+        var code = answer[key] ?? 200
+        if code == 200 { if units[key]! < 2 { code = 429 } else { units[key]! -= 2 } }
+        let h = code == 403 ? [:] : ["X-RateLimit-api-units-remaining": "\(units[key] ?? 0)", "x-ratelimit-api-units-limit": "400", "x-ratelimit-api-units-reset": "86400",
+                                     "x-ratelimit-requests-remaining": "1500", "x-ratelimit-requests-reset": "999999"]
+        return (Data(code == 200 ? pek.utf8 : "{}".utf8), HTTPURLResponse(url: r.url!, statusCode: code, httpVersion: nil, headerFields: h)!)
+    })
+}
+equal(try await box().fetch(now: noon).note, "no quota for PEK: no key in ~/.rapidapi. Showing HKG instead"); equal(calls, [])
+try addKey("key1", "alpha\n"); try addKey("key2", "  beta \n\n"); try addKey("key3", "gamma", mode: 0o644); try addKey("key4", "\n"); try addKey(".DS_Store", "junk")
+for _ in 0..<8 { equal(try await box().fetch(now: noon).iata, "PEK") }
+equal(calls.filter { $0 == "alpha" }.count, 4); equal(calls.filter { $0 == "beta" }.count, 4); equal(Set(calls.prefix(2)).count, 2)
+var spare = try await box().fetch(now: noon)                                        // both empty: no more requests
+equal(spare.iata, "HKG"); equal(calls.count, 8); expect(spare.note.contains("key1 used up until") && spare.note.contains("key3 is open to other users") && spare.note.contains("key4 is empty"), spare.note)
+expect((try? await box(nil).fetch(now: noon)) == nil, "without a fallback this is an error")
+units = ["alpha": 400, "beta": 400]
+equal(try await box().fetch(now: noon.addingTimeInterval(86000)).iata, "HKG"); equal(try await box().fetch(now: noon.addingTimeInterval(86500)).iata, "PEK")
+calls = []; answer = ["alpha": 403, "beta": 429]                                   // refused key, then "too fast" with quota left: keep the old board
+do { _ = try await box().fetch(now: noon.addingTimeInterval(86500)); expect(false, "429") } catch { expect("\(error)".contains("slow down"), "\(error)") }
+equal(Set(calls), ["alpha", "beta"]); answer = ["alpha": 403]; calls = []
+equal(try await box().fetch(now: noon.addingTimeInterval(86500)).iata, "PEK"); equal(calls, ["beta"])     // a refused key goes last
+answer = ["alpha": 500, "beta": 500]
+do { _ = try await box().fetch(now: noon.addingTimeInterval(86500)); expect(false, "500") } catch { equal("\(error)", "HTTP 500 from AeroDataBox") }
+try FileManager.default.removeItem(at: keyBox.appendingPathComponent("key1")); try addKey("key2", "delta"); answer = ["delta": 200]; units["delta"] = 2
+try FileManager.default.setAttributes([.modificationDate: noon.addingTimeInterval(5000)], ofItemAtPath: keyBox.appendingPathComponent("key2").path)
+spare = try await box().fetch(now: noon.addingTimeInterval(86500)); equal(spare.source.hasPrefix("AeroDataBox, key2 used up until"), true)
+let kept = try String(contentsOf: stateFile, encoding: .utf8)
+for word in ["alpha", "beta", "gamma", "delta", "key1"] { expect(!kept.contains(word), "\(word) in the quota file") }
+
+// Swift sender against the firmware's C receiver
+let stamp = format("yyyy-MM-dd HH:mm", HongKong.zone), now = stamp.date(from: "2026-12-29 20:01")!
+let schedule = Schedule(iata: "HKG", name: "HONG KONG  HKG", zone: HongKong.zone, flights: flights, fetched: now)
+var c = Config()
+reset()
+equal(Wire.crc32(Data("123456789".utf8)), 0xcbf4_3926)
+let payload = schedule.payload(c, now: now)
+for packet in [20, 23, 100, 182, 244] { equal(deliver(payload, packet: packet), 0) }
+equal(sim_boards(), 5); equal(sim_flights(), 6)
+let day = UInt32(calendar(TimeZone(identifier: "UTC")!).dateComponents([.day], from: Date(timeIntervalSince1970: 946_684_800), to: Date(timeIntervalSince1970: 1_798_502_400)).day!) * 86400
+equal(row(0), ["UO1", "NRT", "NRT", "HKE", "201", "T2", "R", "CX2 QR3", "1", "\(day + 72000)", "\(day + 72300)"])
+equal(row(5)[0], "SQ899"); equal(row(5)[10], "\(day + 86400 + 1200)")
+equal(deliver(payload, damage: true), 3); equal(sim_boards(), 5)                  // damage leaves the old board
+c.airlines = ["EK"]; equal(schedule.current(c, now: now).map(\.number), ["EK383"]); c.airlines = []
+c.airports = ["SIN", "SYD"]; equal(schedule.current(c, now: now).count, 2); c.airports = []; c.maxFlights = 2; equal(schedule.current(c, now: now).count, 2)
+c.maxFlights = 30
+equal(schedule.current(c, now: now, room: 3).count, 3)                            // an older badge gets what it can hold
+c.hoursAhead = 1; equal(schedule.current(c, now: now).map(\.number), schedule.current(Config(), now: now).filter { $0.due <= now.addingTimeInterval(3600) }.map(\.number))
+var night = Schedule(iata: "HKG", name: "", zone: HongKong.zone, flights: (0..<40).map { var f = Flight(scheduled: now.addingTimeInterval(Double($0) * 60 + 7 * 3600)); f.number = "CX\($0)"; return f }, fetched: now)
+c = Config(); equal(night.current(c, now: now).count, 6)                          // nothing for hours: the next page
+var last = Flight(scheduled: now.addingTimeInterval(600)); last.number = "CX999"; night.flights.append(last)
+equal(night.current(c, now: now).map(\.number), ["CX999"])                        // the last one tonight stands alone
+reset(); equal(deliver(night.payload(c, now: now)), 0); equal(sim_flights(), 1)
+equal(night.current(c, now: now.addingTimeInterval(5 * 3600)).count, 30); reset(); equal(deliver(night.payload(c, now: now.addingTimeInterval(5 * 3600))), 0); equal(sim_flights(), 30)
+equal([UInt8](payload[42..<44]), [60, 0])
+c.screenSeconds = 0; equal([UInt8](schedule.payload(c, now: now)[42..<44]), [255, 255]); c.screenSeconds = 60                // stays on
+equal(try JSONDecoder().decode(Config.self, from: Data(#"{"screenSeconds":3}"#.utf8)).screenSeconds, 10)
+equal(partial.brightness, 100); equal(partial.volume, 30)
+for (light, loud, sent) in [(100, 30, 100 << 8 | 30), (5, 0, 5 << 8), (0, -1, 5 << 8), (45, 65, 45 << 8 | 65), (999, 999, 100 << 8 | 100)] {
+    let tuned = try JSONDecoder().decode(Config.self, from: Data(#"{"brightness":\#(light),"volume":\#(loud)}"#.utf8))
+    let r = feed(Wire.settings(tuned)); equal(r[0].command, Wire.Command.settings); equal([UInt8](r[0].body), [0]); equal(Int(sim_settings()), sent)
+    equal(schedule.payload(tuned, now: now)[3], 0)
+}
+equal(payload[3], 0); c.screenKey = 2; c.touch.flipX = true; equal(schedule.payload(c, now: now)[3], 0x22); c.screenKey = 0; c.touch.flipX = false
+let demo = try await Demo().fetch(now: now)
+reset(); equal(deliver(demo.payload(c, now: now)), 0); equal(sim_flights(), 10)
+reset(); equal(deliver(Schedule(iata: "HKG", name: "", zone: HongKong.zone, flights: [], fetched: now).payload(c, now: now)), 0); equal(sim_flights(), 0)
+// Battery readings
+equal(Power(diagnostics: Data(count: 24)), nil)
+var reading = Data(count: 40)
+for (i, v) in [24: 0x6e, 25: 0x0f, 26: 64, 27: 1 | 2 | 16, 30: 0x40, 32: 0xb0, 33: 4, 34: 0x33, 35: 34, 37: 1, 38: 1] { reading[i] = UInt8(v) }
+let power = Power(diagnostics: reading)!
+reading.append(contentsOf: [0, 0, 0, 1, 0, 80, 30, 1]); equal(Power(diagnostics: reading)!.firmware, "1.1.0"); reading = reading.prefix(40)
+equal(power.summary, "battery 64% 3.95 V, charging 200 mA"); equal(power.firmware, "1.1"); equal(power.restart, "long press"); expect(power.rescueArmed, "rescue key")
+reading[28] = 1; reading[29] = 1; reading[30] = 0; reading[31] = 0x10; equal(Power(diagnostics: reading)!.restart, "wake")     // as read from a badge that had been switched off
+reading[27] = 32 | 2 | 1; reading[26] = 59; reading[35] = 0
+let later = Power(diagnostics: reading)!
+equal(later.milliamps, 20); expect(!later.rescueArmed, "rescue key"); expect(later.differs(from: power), "change")
+
+var gate = Gate()
+equal(gate.open, false); gate.seen(lit: true); equal(gate.open, true)          // the first download, once a lit badge answers
+gate.started(); equal(gate.open, false); equal(gate.held, false); gate.expired(); equal(gate.open, true)
+gate.seen(lit: false); equal(gate.open, false); equal(gate.held, true)         // dark: wait
+gate.woken(); equal(gate.open, true); gate.started(); gate.seen(lit: false); equal(gate.held, false)
+gate.expired(); gate.connected(); equal(gate.open, false); equal(gate.held, false)              // a new connection has to answer first
+print("PASS: download pacing, battery readings, text fields, HKG, TPE and AeroDataBox parsing, key rotation and quota fallback, command provider, config, Swift to firmware interop at 5 packet sizes, damaged upload")

@@ -1,0 +1,8 @@
+.DS_Store
+.build/
+build/
+__pycache__/
+# Firmware images hold third-party code, and firmware/out also the data of one badge.
+*.bin
+firmware/out/
+releases/

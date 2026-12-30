@@ -1,0 +1,63 @@
+#!/bin/bash
+# Everyday control of the flight board daemon.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+label=local.e05.fids
+domain="gui/$(id -u)"
+app="$HOME/Applications/E05 FIDS.app"
+plist="$HOME/Library/LaunchAgents/$label.plist"
+log="$HOME/Library/Logs/e05-fids.log"
+dir="$HOME/.config/e05-fids"
+
+stop() {
+  launchctl bootout "$domain/$label" 2>/dev/null || true
+  for _ in 1 2 3 4 5 6 7 8 9 10; do launchctl print "$domain/$label" >/dev/null 2>&1 || return 0; sleep 0.3; done
+}
+
+case "${1:-}" in
+install)    # build, copy to ~/Applications, start now and at every login
+  "$here/build.sh" >/dev/null
+  stop
+  mkdir -p "$HOME/Applications" "$(dirname "$plist")"
+  rm -rf "$app"
+  cp -R "$here/build/E05 FIDS.app" "$app"
+  cat > "$plist" <<P
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>Label</key><string>$label</string>
+<key>AssociatedBundleIdentifiers</key><string>$label</string>
+<key>ProgramArguments</key><array><string>$app/Contents/MacOS/e05-fids</string><string>run</string></array>
+<key>RunAtLoad</key><true/>
+<key>KeepAlive</key><true/>
+<key>LimitLoadToSessionType</key><string>Aqua</string>
+<key>StandardOutPath</key><string>$log</string>
+<key>StandardErrorPath</key><string>$log</string>
+</dict></plist>
+P
+  launchctl bootstrap "$domain" "$plist"
+  echo "running, log: $log" ;;
+uninstall)  # stop and remove the app, keep the configuration
+  stop; rm -rf "$app" "$plist"; echo "removed, configuration kept in $dir" ;;
+refresh)    # reread the configuration and download now
+  launchctl kill HUP "$domain/$label" ;;
+forget)     # use the next badge found instead of the current one
+  rm -f "$dir/badge.id"; launchctl kill KILL "$domain/$label" ;;
+status)
+  launchctl print "$domain/$label" 2>/dev/null | grep -E '^\s(state|pid|last exit code)' || echo 'not running'
+  cat "$dir/status.json" 2>/dev/null; echo; tail -n 8 "$log" 2>/dev/null || true ;;
+diag)       # 30 seconds of live touch and button readings
+  launchctl kill USR1 "$domain/$label"
+  last=
+  for _ in $(seq 150); do
+    now="$(/usr/bin/plutil -extract diag json -o - "$dir/status.json" 2>/dev/null || true)"
+    if [ "$now" != "$last" ]; then echo "$now"; last="$now"; fi
+    sleep 0.2
+  done ;;
+show)       # print the board without Bluetooth
+  swift run --package-path "$here" -c release e05-fids show ;;
+config)
+  "${EDITOR:-nano}" "$dir/config.json" ;;
+*)
+  echo "usage: fids install | uninstall | status | refresh | forget | diag | show | config"; exit 2 ;;
+esac
