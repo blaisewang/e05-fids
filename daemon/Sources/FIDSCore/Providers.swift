@@ -20,7 +20,7 @@ public func makeProvider(_ config: Config) throws -> Provider {
     }
 }
 
-let userAgent = "e05-fids/1.2.0"
+let userAgent = "e05-fids/1.2.2"
 
 func download(_ address: String) async throws -> Data {
     var request = URLRequest(url: URL(string: address)!, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 25)
@@ -81,6 +81,7 @@ public final class HongKong: Provider {
     static func parse(_ days: [Day], cities: [String: String], airlines: [String: String]) -> [Flight] {
         let stamp = format("yyyy-MM-dd HH:mm", zone), dated = format("dd/MM/yyyy HH:mm", zone)
         var seen = Set<String>(), out = [Flight]()
+        func city(_ code: String) -> String { cities[code].map { String($0.prefix { $0 != "/" }) } ?? code }   // "Seoul/ICN"
         for day in days {
             for e in day.list {
                 guard let first = e.flight.first, let time = stamp.date(from: "\(day.date) \(e.time)"),
@@ -88,13 +89,13 @@ public final class HongKong: Provider {
                 var f = Flight(scheduled: time)
                 f.number = first.no.replacingOccurrences(of: " ", with: "")
                 f.place = e.destination.last ?? ""
-                f.city = cities[f.place].map { String($0.prefix { $0 != "/" }) } ?? f.place   // "Seoul/ICN"
+                f.city = city(f.place)
                 f.airline = airlines[first.airline] ?? first.airline
                 f.gate = e.gate ?? ""
                 f.terminal = e.terminal ?? ""
                 f.desk = e.aisle ?? ""
-                let via = e.destination.count > 1 ? e.destination.first : nil
-                f.footnote = via.map { "VIA \($0)" } ?? e.flight.dropFirst().prefix(2)
+                if e.destination.count > 1, let stop = e.destination.first { f.stop = stop; f.stopCity = city(stop) }
+                f.footnote = e.flight.dropFirst().prefix(2)
                     .map { $0.no.replacingOccurrences(of: " ", with: "") }.joined(separator: " ")
                 (f.status, f.estimated) = status(e.status ?? "", scheduled: time, day: day.date, stamp: stamp, dated: dated)
                 out.append(f)
@@ -129,7 +130,7 @@ public final class HongKong: Provider {
 let airlineNames = ["CI": "China Airlines", "BR": "EVA Air", "JX": "Starlux Airlines", "IT": "Tigerair Taiwan", "B7": "UNI Air",
     "AE": "Mandarin Airlines", "CX": "Cathay Pacific", "UO": "HK Express", "HX": "Hong Kong Airlines", "NH": "All Nippon Airways",
     "JL": "Japan Airlines", "MM": "Peach", "GK": "Jetstar Japan", "TR": "Scoot", "SQ": "Singapore Airlines", "TG": "Thai Airways",
-    "VN": "Vietnam Airlines", "VJ": "VietJet Air", "KE": "Korean Air", "OZ": "Asiana Airlines", "7C": "Jeju Air", "TW": "T'way Air",
+    "VN": "Vietnam Airlines", "VJ": "VietJet Air", "KE": "Korean Air", "OZ": "Asiana Airlines", "7C": "Jeju Air", "TW": "Trinity Airways",
     "LJ": "Jin Air", "ZE": "Eastar Jet", "BX": "Air Busan", "UA": "United Airlines", "DL": "Delta Air Lines", "AC": "Air Canada",
     "EK": "Emirates", "TK": "Turkish Airlines", "KL": "KLM", "CA": "Air China", "MU": "China Eastern", "CZ": "China Southern",
     "MF": "Xiamen Air", "HO": "Juneyao Air", "3U": "Sichuan Airlines", "PR": "Philippine Airlines", "5J": "Cebu Pacific",
@@ -138,7 +139,9 @@ let airlineNames = ["CI": "China Airlines", "BR": "EVA Air", "JX": "Starlux Airl
     "HU": "Hainan Airlines", "ZH": "Shenzhen Airlines", "SC": "Shandong Airlines", "KY": "Kunming Airlines", "TV": "Tibet Airlines",
     "EU": "Chengdu Airlines", "GJ": "Loong Air", "G5": "China Express", "QW": "Qingdao Airlines", "CN": "Grand China Air", "JD": "Capital Airlines",
     "GS": "Tianjin Airlines", "8L": "Lucky Air", "9C": "Spring Airlines", "IJ": "Spring Japan", "OM": "MIAT Mongolian", "LO": "LOT Polish Airlines",
-    "ET": "Ethiopian Airlines", "LH": "Lufthansa", "EY": "Etihad Airways", "QR": "Qatar Airways"]
+    "ET": "Ethiopian Airlines", "LH": "Lufthansa", "EY": "Etihad Airways", "QR": "Qatar Airways",
+    "HB": "Greater Bay Airlines", "BI": "Royal Brunei Airlines", "9G": "Sun PhuQuoc Airways", "RF": "Aero K", "NU": "Japan Transocean Air",
+    "7G": "StarFlyer", "JU": "Air Serbia", "A6": "Air Travel", "BM": "MedSky Airways", "9P": "Fly Jinnah", "ZG": "ZIPAIR", "8B": "TransNusa"]
 
 /// Taiwan Taoyuan's published flight file: Big5 text, one line per marketing flight. No key.
 public final class Taoyuan: Provider {
@@ -161,7 +164,11 @@ public final class Taoyuan: Provider {
             guard c.count >= 20, c[1] == "D", let time = stamp.date(from: "\(c[6]) \(c[7])") else { continue }
             var f = Flight(scheduled: time)
             f.number = c[2] + c[4]
-            f.place = c[10]; f.city = String(c[11].prefix { $0 != "/" })
+            // Columns 15 and 16 are where the flight goes on to after a stop at 10.
+            let on = c[15].isEmpty ? 10 : 15
+            func city(_ column: Int) -> String { String(c[column].prefix { $0 != "/" }) }
+            f.place = c[on]; f.city = city(on + 1)
+            if on == 15 { f.stop = c[10]; f.stopCity = city(11) }
             f.airline = airlineNames[c[2]] ?? c[2]
             f.terminal = "T" + c[0]
             f.gate = c[5]
@@ -172,16 +179,19 @@ public final class Taoyuan: Provider {
             else if s.contains("CANCELLED") { f.status = .cancelled }
             else if let at { f.estimated = at; f.status = at.timeIntervalSince(time) >= 900 ? .delayed : .estimated }
             else if s.contains("DELAY") { f.status = .delayed }
-            let key = [c[6], c[7], c[10], c[5], c[0]].joined(separator: "|") + (c[5].isEmpty ? f.number : "")
+            let key = [c[6], c[7], c[10], c[5], c[0]].joined(separator: "|")
             if groups[key] == nil { order.append(key) }
             groups[key, default: []].append((f, !c[14].isEmpty))
         }
-        // The operating flight is the line that names an aircraft type.
-        return order.compactMap { key in
-            let g = groups[key]!, main = g.first(where: { $0.1 }) ?? g[0]
-            var f = main.0
-            f.footnote = g.map(\.0.number).filter { $0 != f.number }.prefix(2).joined(separator: " ")
-            return f
+        // The operating flight is the line that names an aircraft type, or "-" as long as that is open.
+        return order.flatMap { key -> [Flight] in
+            let g = groups[key]!, own = g.filter(\.1)
+            // Before the gates are known, several aircraft can share a line's time and place. Then nobody says whose the other numbers are.
+            return (own.isEmpty ? [g[0]] : g[0].0.gate.isEmpty ? own : [own[0]]).map { main in
+                var f = main.0
+                if own.count < 2 { f.footnote = g.map(\.0.number).filter { $0 != f.number }.prefix(2).joined(separator: " ") }
+                return f
+            }
         }
     }
 }
@@ -191,7 +201,7 @@ public struct CommandProvider: Provider {
     struct Output: Decodable {
         struct Item: Decodable {
             let scheduled: Date, estimated: Date?, number: String, place: String
-            let city: String?, airline: String?, gate: String?, terminal: String?, desk: String?, status: String?, footnote: String?
+            let city: String?, airline: String?, gate: String?, terminal: String?, desk: String?, status: String?, footnote: String?, via: String?
         }
         let airport: String, name: String?, timezone: String, flights: [Item]
     }
@@ -228,6 +238,7 @@ public struct CommandProvider: Provider {
             f.number = i.number.replacingOccurrences(of: " ", with: "").uppercased()
             f.place = i.place.uppercased(); f.city = i.city ?? f.place; f.airline = i.airline ?? ""
             f.gate = i.gate ?? ""; f.terminal = i.terminal ?? ""; f.desk = i.desk ?? ""; f.footnote = i.footnote ?? ""
+            f.stop = i.via ?? ""; f.stopCity = f.stop
             return f
         }
         return Schedule(iata: o.airport.uppercased(), name: (o.name.map { "\($0)  " } ?? "").uppercased() + o.airport.uppercased(), zone: zone, flights: flights, fetched: now)

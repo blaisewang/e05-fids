@@ -10,6 +10,7 @@ The file is `~/.config/e05-fids/config.json`. Missing settings use their default
 | `airport` | `"PEK"` | The airport for `aerodatabox`, as a three-letter code |
 | `fallback` | `"hkg"` | The provider to use when `aerodatabox` has no quota left. Empty keeps the last flights |
 | `refreshSeconds` | `1800` | Time between downloads, at least 30. In between, the sender tops up the badge every 5 minutes from what it already has, which uses no quota |
+| `refreshByProvider` | `{"hkg": 300, "tpe": 300}` | A separate time between downloads for single providers, at least 30. The others use `refreshSeconds`. It also applies while a provider stands in as `fallback` |
 | `pageSeconds` | `12` | How long each page stays |
 | `maxFlights` | `30` | A page holds 6 flights, so 30 are 5 pages. The firmware takes no more |
 | `hoursAhead` | `6` | Only shows flights within this many hours, 1 to 24. There are fewer pages at night. With no flights at all it shows the next 6 |
@@ -31,6 +32,7 @@ Run `daemon/fids language zh` for Chinese and `en` for English. It takes effect 
 - It needs firmware 1.2.0 or later. An older badge stays in English, and the log says so.
 - The Chinese list has no gate column, to leave room for the destination. The gate is in the details.
 - A destination without a Chinese name appears as its three-letter code in the list and in English in the details.
+- When an older firmware lacks a character, the names that need it are sent in English. The others stay in Chinese.
 - The badge does not store the language. After a restart it is in English until the first board arrives.
 
 The badge only holds the characters it needs. After adding names, [generate the font again](building.en.md#fonts-and-preview-pictures) and rebuild the firmware.
@@ -55,7 +57,7 @@ Section 6.1.6 of the AeroDataBox [terms](https://aerodatabox.com/terms) forbids 
 
 ## Hong Kong and Taoyuan
 
-These use the public data of the airports' own websites and need no key. They are not official interfaces, and their format may change.
+These use the public data of the airports' own websites and need no key. They are not official interfaces, and their format may change. As they cost no quota, the default is one download every 5 minutes. Change it with `refreshByProvider`.
 
 ## Other airports
 
@@ -65,7 +67,7 @@ Write a program that prints the JSON below, then set `"provider": "command", "co
 {"airport": "SIN", "name": "Singapore", "timezone": "Asia/Singapore", "flights": [
   {"scheduled": "2026-12-29T20:15:00+08:00", "estimated": "2026-12-29T20:40:00+08:00",
    "number": "SQ12", "place": "LAX", "city": "Los Angeles", "airline": "Singapore Airlines",
-   "gate": "A1", "terminal": "T3", "desk": "5", "status": "delayed", "footnote": "VIA NRT"}]}
+   "gate": "A1", "terminal": "T3", "desk": "5", "status": "delayed", "via": "NRT", "footnote": "NH7012"}]}
 ```
 
-`scheduled`, `number` and `place` are required. `status` is one of `scheduled`, `estimated`, `boarding soon`, `boarding`, `final call`, `gate closed`, `departed`, `delayed` and `cancelled`.
+`scheduled`, `number` and `place` are required. `via` is a stop on the way, a three-letter code or a name. `status` is one of `scheduled`, `estimated`, `boarding soon`, `boarding`, `final call`, `gate closed`, `departed`, `delayed` and `cancelled`.

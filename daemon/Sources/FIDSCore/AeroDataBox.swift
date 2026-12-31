@@ -142,56 +142,131 @@ public struct AeroDataBox: Provider {
         struct Airport: Decodable { let iata: String?, name: String? }
         struct Airline: Decodable { let iata: String?, name: String? }
         struct Leg: Decodable { let airport: Airport?, scheduledTime: Time?, revisedTime: Time?, terminal: String?, gate: String?, checkInDesk: String? }
+        struct Aircraft: Decodable { let model: String? }
         let number: String, status: String?, codeshareStatus: String?
-        let departure: Leg, arrival: Leg, airline: Airline?
+        let departure: Leg, arrival: Leg, airline: Airline?, aircraft: Aircraft?
+
+        var minute: String { departure.scheduledTime?.utc ?? "" }
+        var gate: String { departure.gate.map { "\(departure.terminal ?? "")|\($0)" } ?? "" }
+        /// Some numbers come with the airline's three letters.
+        var short: String {
+            let bare = number.replacingOccurrences(of: " ", with: ""), long = ["APZ": "YP", "HGB": "HB", "VAG": "VU"]
+            return long[String(bare.prefix(3))].map { $0 + bare.dropFirst(3) } ?? bare
+        }
+        /// Of several numbers for one aircraft, its own has the most details and usually the lowest number.
+        var rank: (Int, Int) {
+            (-[departure.gate, departure.terminal, arrival.terminal].compactMap { $0 }.count, Int(short.dropFirst(2).prefix(while: \.isNumber)) ?? .max)
+        }
+        /// Two at one gate are one aircraft. Without a gate, two at the same minute are two, unless they are
+        /// of one type and only the other one knows its terminal, here or at the other end.
+        func same(as o: Entry) -> Bool {
+            if !gate.isEmpty { return o.gate == gate }
+            guard o.aircraft?.model == aircraft?.model else { return false }
+            return o.gate.isEmpty && arrival.terminal == nil && o.arrival.terminal != nil || aircraft != nil && departure.terminal == nil && o.departure.terminal != nil
+        }
+        /// How surely this is a flight of its own and not a number sold on another one. Often the feed
+        /// does not say, but then the flight itself has more details.
+        var weight: Int {
+            switch codeshareStatus {
+            case "IsOperator": return 3
+            case "IsCodeshared": return 0
+            default: return 1 + (arrival.airport?.iata == nil ? 0 : 1) + (aircraft == nil ? 0 : 1)
+            }
+        }
     }
     /// The feed names some cities after the district the airport stands in.
     static let cities = ["XIY": "Xi'an", "DLU": "Dali", "DYG": "Zhangjiajie", "MFM": "Macau", "GMP": "Seoul", "TXN": "Huangshan",
-        "UBN": "Ulaanbaatar", "LED": "St Petersburg", "HND": "Tokyo Haneda", "NRT": "Tokyo Narita",
-        "JNH": "Jiaxing", "NZH": "Manzhouli", "YTY": "Yangzhou"]
-    /// Airports that it lists by name only, without their code.
-    static let codes = ["Jiaxing Nanhu": "JNH", "Manzhouli": "NZH", "Yangzhou Taizhou": "YTY"]
+        "UBN": "Ulaanbaatar", "LED": "St Petersburg", "HND": "Tokyo Haneda", "NRT": "Tokyo Narita", "TEN": "Tongren"]
 
+    /// Destinations often come by name only, without their code, and in several spellings: "Syamyn" is
+    /// Xiamen. Some even belong to another place that once had the code, like "Ba" for Bijie.
+    /// The first name of each is the one to show.
+    static let names: [String: [String]] = Dictionary(uniqueKeysWithValues: """
+        PEK Beijing Capital|Beijingshoudu, PKX Beijing Daxing|Beijingdaxing, PVG Shanghai Pudong, SHA Shanghai Hongqiao, TSN Tianjin, SJW Shijiazhuang, TYN Taiyuan|Tayyuan, YCU Yuncheng|Yunchen, LLV Luliang|Lyuylyan
+        HET Hohhot, NZH Manzhouli|Manchzhouli, YIE Arxan|Arshan, SHE Shenyang, DLC Dalian, CGQ Changchun, NBS Changbaishan|Bayshan, HRB Harbin, DQA Daqing|Datsin, JMU Jiamusi
+        NKG Nanjing, WUX Wuxi, CZX Changzhou, NTG Nantong, XUZ Xuzhou, HIA Huai'an|Khuayan, YTY Yangzhou|Yanchzhou|Yangzhou Taizhou, HGH Hangzhou, NGB Ningbo|Ningbo Qingdao, WNZ Wenzhou|Venchzhou, YIW Yiwu|Iu
+        HYN Taizhou, JNH Jiaxing|Jiaxing Nanhu|Tszyasin, JUZ Quzhou|Tsyuychzhou, HFE Hefei, BZJ Bozhou|Bochzhou, FOC Fuzhou, XMN Xiamen|Syamyn, JJN Jinjiang|Tszintszyan, KHN Nanchang, KOW Ganzhou|Ganchzhou
+        TNA Jinan, TAO Qingdao, YNT Yantai, LYI Linyi, HZA Heze|Khetsze, CGO Zhengzhou, WUH Wuhan, YIH Yichang, XFN Xiangyang, CSX Changsha, CAN Guangzhou, SZX Shenzhen, ZUH Zhuhai, SWA Shantou, ZHA Zhanjiang, HUZ Huizhou
+        NNG Nanning, KWL Guilin|Guylin, BHY Beihai|Beykhay, YLX Yulin Guangxi|Long-Poynt, HAK Haikou, SYX Sanya, CKG Chongqing, LZO Luzhou, MIG Mianyang, YBP Yibin, XIC Xichang, NAO Nanchong, DZH Dazhou|Dazhou Airport
+        KGT Kangding|Kandin, DCY Daocheng|Daochen, KWE Guiyang, TEN Tongren|Shangvan, BFJ Bijie|Ba, KMG Kunming, LJG Lijiang, DLU Dali, JHG Xishuangbanna, LUM Mangshi|Dekhong Mangshi, BSD Baoshan, NLH Lugu Lake|Ninlan (Lugukhu), WNH Wenshan|Venshan
+        LXA Lhasa, RKZ Shigatse|Shigadze, LGZ Lhuntse|Legizamo, XIY Xi'an, LHW Lanzhou, JGN Jiayuguan|Jiayuguan City, XNN Xining, INC Yinchuan, URC Urumqi|Urumchi|Ürümqi, KHG Kashgar, HTN Hotan, AKU Aksu|Aqsū, AAT Altay, YIN Yining|Inin
+        HMI Hami|Kumul, TLQ Turpan|Turfan, TWC Tumxuk|Tumshuk, BPL Bole|Boro-Tala, HKG Hong Kong|Hongkong, MFM Macau, TPE Taipei|Taybey, ICN Seoul Incheon|Incheon|Seoul-si, FSZ Shizuoka, YGJ Yonago, MMJ Matsumoto, IWK Iwakuni
+        SGN Ho Chi Minh City|Hochiminh City, HAN Hanoi, VTE Vientiane, KTI Phnom Penh|Kratie, BKI Kota Kinabalu, BWN Brunei, MAA Chennai|Chennay, GOX Goa|Goa - GOX, ALA Almaty, FRU Bishkek, KJA Krasnoyarsk, SVO Moscow|Sheremetyevo
+        GYD Baku, TBS Tbilisi, EVN Yerevan, DOH Doha, EBL Erbil, IST Istanbul, SSH Sharm el-Sheikh|Sharm El Sheikh, JNB Johannesburg, EBB Entebbe, HRE Harare, DJE Djerba|Dzherba, BVC Boa Vista, SID Sal|Sal Island
+        BOD Bordeaux, BSL Basel|Basel/Mulhouse, TRN Turin, VRN Verona|Villafranca Airport, MLA Malta, LPA Gran Canaria|Las Palmas, ENF Enontekio, KVO Kraljevo, CUN Cancun, MBJ Montego Bay, LRM La Romana, PVU Provo, JQF Concord, AVP Scranton, YXT Terrace|Terreys
+        MCY Sunshine Coast, AVV Avalon, DRW Darwin, THD Thanh Hoa|Tkhankhoa, TAG Tagbilaran|City of Tagbilaran, DEL Delhi|Deli, HBE Alexandria
+        """.split(whereSeparator: { ",\n".contains($0) }).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        .map { (String($0.prefix(3)), $0.dropFirst(4).split(separator: "|").map(String.init)) })
+    static let codes = Dictionary(uniqueKeysWithValues: names.flatMap { code, all in all.map { ($0, code) } })
+
+    /// The code of every destination. Another flight there may tell, best one at the same minute, or else the names above.
+    static func places(_ list: [Entry]) -> (Entry) -> String? {
+        var now: [String: Set<String>] = [:], ever: [String: [String: Int]] = [:]
+        // Flights with a stop at Tongren have its code, but the name of the place where they end.
+        func known(_ to: Entry.Airport?) -> String? { to?.iata == "TEN" ? to?.name.flatMap { codes[$0] } ?? "TEN" : to?.iata }
+        for e in list {
+            guard let name = e.arrival.airport?.name, let code = known(e.arrival.airport) else { continue }
+            now[e.minute + name, default: []].insert(code)
+            ever[name, default: [:]][code, default: 0] += 1
+        }
+        return { e in
+            guard let to = e.arrival.airport else { return nil }
+            if let code = known(to) { return code }
+            guard let name = to.name else { return nil }
+            if let same = now[e.minute + name], same.count == 1 { return same.first }
+            return ever[name]?.max { ($0.value, $0.key) < ($1.value, $1.key) }?.key ?? codes[name]
+        }
+    }
+
+    /// One aircraft is listed once per number sold on it, and sometimes twice.
     static func parse(_ raw: Data, airport: String, now: Date) throws -> Schedule {
-        let list = try JSONDecoder().decode(Answer.self, from: raw).departures ?? []
-        let stamp = format("yyyy-MM-dd HH:mm'Z'", TimeZone(identifier: "UTC")!)
-        // One aircraft is listed once per marketing flight, and sometimes twice.
+        let list = (try JSONDecoder().decode(Answer.self, from: raw).departures ?? []).filter { $0.departure.scheduledTime != nil }
+        let place = places(list)
         var groups: [String: [Entry]] = [:], order = [String]()
         for e in list {
-            guard let t = e.departure.scheduledTime else { continue }
-            let key = [t.utc, e.arrival.airport?.iata ?? e.arrival.airport?.name ?? "", e.departure.terminal ?? "", e.departure.gate ?? ""].joined(separator: "|")
+            let to = place(e)
+            if to == nil, e.weight == 0 { continue }        // the flight itself is there as well, with its destination
+            let key = e.minute + (to ?? e.arrival.airport?.name ?? "")
             if groups[key] == nil { order.append(key) }
-            if groups[key]?.contains(where: { $0.number == e.number }) != true { groups[key, default: []].append(e) }
+            if let i = groups[key]?.firstIndex(where: { $0.short == e.short }) {
+                if groups[key]![i].gate.isEmpty { groups[key]![i] = e }
+            } else { groups[key, default: []].append(e) }
         }
         var flights = [Flight]()
         for key in order {
-            let group = groups[key]!, real = group.filter { $0.codeshareStatus != "IsCodeshared" }
-            // Without a gate, two operators at the same minute are two aircraft and the shares cannot be told apart.
-            let apart = real.count > 1 && (group[0].departure.gate ?? "").isEmpty
-            for e in apart ? real : [real.first ?? group[0]] {
-                guard let time = stamp.date(from: e.departure.scheduledTime!.utc) else { continue }
-                let number = { (e: Entry) in e.number.replacingOccurrences(of: " ", with: "") }
+            let group = groups[key]!, top = group.map(\.weight).max()!
+            var real = [Entry]()
+            for e in group.filter({ $0.weight == top }).sorted(by: { $0.rank < $1.rank }) where !(top == 0 && !real.isEmpty) && !real.contains(where: e.same) { real.append(e) }
+            for e in real {
+                guard let time = Self.minute.date(from: e.minute) else { continue }
                 var f = Flight(scheduled: time)
-                f.number = number(e)
-                f.place = e.arrival.airport?.iata ?? codes[e.arrival.airport?.name ?? ""] ?? "---"
-                f.city = cities[f.place] ?? e.arrival.airport?.name ?? f.place
+                f.number = e.short
+                f.place = place(e) ?? "---"
+                let name = e.arrival.airport?.name.flatMap { $0 == "Unknown" ? nil : $0 }
+                f.city = cities[f.place] ?? (e.arrival.airport?.iata == nil ? names[f.place]?.first : nil) ?? name ?? f.place
                 f.airline = airlineNames[e.airline?.iata ?? String(f.number.prefix(2))]
                     ?? (e.airline?.name ?? "").split(separator: " ").joined(separator: " ")
                 f.gate = e.departure.gate ?? ""
                 f.terminal = e.departure.terminal.map { $0.first?.isNumber == true ? "T\($0)" : $0 } ?? ""
                 f.desk = desk(e.departure.checkInDesk ?? "")
-                let shares = apart ? [] : group.map(number).filter { $0 != f.number }.prefix(2)
+                // With several aircraft the shared numbers belong to the one at their gate, or cannot be told apart.
+                let shares = group.filter { s in !real.contains { $0.short == s.short } && (real.count == 1 || !s.gate.isEmpty && s.gate == e.gate) }.prefix(2)
                 // The free plan asks for a visible credit.
-                f.footnote = shares.isEmpty ? "DATA AERODATABOX" : shares.joined(separator: " ")
-                let at = e.departure.revisedTime.flatMap { stamp.date(from: $0.utc) }.flatMap { $0 == time ? nil : $0 }
+                f.footnote = shares.isEmpty ? "DATA AERODATABOX" : shares.map(\.short).joined(separator: " ")
+                if let stop = e.arrival.airport?.iata, stop != f.place { f.stop = stop; f.stopCity = names[stop]?.first ?? stop }
+                let at = e.departure.revisedTime.flatMap { Self.minute.date(from: $0.utc) }.flatMap { $0 == time ? nil : $0 }
                 f.status = status(e.status ?? "", late: at.map { $0.timeIntervalSince(time) })
                 f.estimated = f.status == .cancelled ? nil : at
                 flights.append(f)
             }
         }
-        let zone = list.first?.departure.scheduledTime.flatMap { offset($0.local) } ?? .current
+        let zone = xinjiang.contains(airport) ? HongKong.zone : list.first?.departure.scheduledTime.flatMap { offset($0.local) } ?? .current
         return Schedule(iata: airport, name: airport, zone: zone, flights: flights, fetched: now)
     }
+
+    static let minute = format("yyyy-MM-dd HH:mm'Z'", TimeZone(identifier: "UTC")!)
+    /// Timetables in Xinjiang are in Beijing time, the feed is two hours behind.
+    static let xinjiang = Set("URC KHG YIN KRL AKU HTN HMI AAT KRY KJI TLQ KCA BPL TCG NLT FYN IQM SHF QSZ RQA TWC YTW ACF ZFL HQL JBK DHH LTJ HJB".split(separator: " ").map(String.init))
 
     /// "2026-12-30 11:25+08:00"
     static func offset(_ local: String) -> TimeZone? {

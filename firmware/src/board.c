@@ -59,6 +59,7 @@ int board_parse(Board *out, const uint8_t *data, unsigned size)
         bad |= field(f->desk, r + 31, 8, 0);
         bad |= field(f->city, r + 39, 24, names);
         bad |= field(f->airline, r + 63, 24, names);
+        bad |= field(f->stop, r + 87, 24, names);
         bad |= field(f->share, r + 111, 16, names);
     }
     if (out->page_seconds < 4) out->page_seconds = 4;

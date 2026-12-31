@@ -576,6 +576,12 @@ static void show_clock(void)
 
 static const Flight *chosen(void) { return &ui.board.flights[ui.selected_index]; }
 
+/* Where the lines of a flight stand. A stop on the way takes a line of its own below the destination,
+ * which is on smaller leaves then. */
+static const struct { uint8_t number, airline, city, stop, time, heads, banks; } places[2] = {
+    {44, 81, 122, 0, 152, 219, 238}, {41, 77, 115, 133, 159, 222, 240}};
+static int stops(void) { return chosen()->stop[0] != 0; }
+
 /* Centre a text in a bank of at most `most` flaps. The bank gives up one flap when that
  * leaves the same number of blanks on both sides. */
 static uint32_t set_bank(int bank, Flap *flaps, int size, int most, const char *in, uint16_t ink, uint32_t start)
@@ -606,7 +612,7 @@ static void show_detail(void)
     uint16_t ink = status_ink(f->status);
     char t[5], est[10] = "EST ";
     const char *word = (in_chinese() ? status_chinese : status_words)[f->status];
-    uint8_t size = chinese(f->city) ? HAN_L : strlen(f->city) > D_CITY ? SIZE_M : SIZE_L;
+    uint8_t han = f->stop[0] ? HAN_M : HAN_L, size = chinese(f->city) ? han : f->stop[0] || strlen(f->city) > D_CITY ? SIZE_M : SIZE_L;
     clock_text(t, due(f));
     if (!*word) {
         memcpy(est + 4, t, 2); est[6] = ':'; memcpy(est + 7, t + 2, 3);
@@ -617,7 +623,7 @@ static void show_detail(void)
         ui.city_size = size;
         ui.cells[B_CITY] = 0;
     }
-    ui.busy_detail[1] = set_bank(B_CITY, ui.city, size, size == HAN_L ? (letters(f->city) <= 4 ? 4 : D_CITY_HAN) : size == SIZE_M ? D_CITY_LONG : D_CITY,
+    ui.busy_detail[1] = set_bank(B_CITY, ui.city, size, size == han ? (letters(f->city) <= 4 ? 4 : D_CITY_HAN) : size == SIZE_M ? D_CITY_LONG : D_CITY,
                                  f->city[0] ? f->city : f->dest, INK, ui.now + 80);
     ui.busy_detail[2] = set_line(ui.time, SIZE_X, D_TIME, t, f->est && f->est / 60 != f->sched / 60 ? AMBER : INK, ui.now + 160);
     ui.busy_detail[3] = set_bank(B_GATE, ui.gate, SIZE_M, D_GATE, f->gate[0] ? f->gate : "-", AMBER, ui.now + 240) + 200;
@@ -1099,7 +1105,9 @@ int ui_tick(uint32_t now, UiRect d[UI_DIRTY_MAX])
                     d[n++] = (UiRect){ROW_LEFT + 294, (int16_t)(ROW_TOP + r * ROW_PITCH), 14, 28};
         }
     } else {
-        static const UiRect banks[5] = {{102, 44, 156, 36}, {36, 100, 290, 46}, {84, 152, 192, 62}, {50, 238, 260, 36}, {82, 284, 196, 28}};
+        const int k = stops();
+        const UiRect banks[5] = {{102, places[k].number, 156, 36}, {36, (int16_t)(places[k].city - 22), 290, 46}, {84, places[k].time, 192, 62},
+                                 {50, places[k].banks, 260, 36}, {82, 284, 196, 28}};
         for (i = 0; i < 5; i++) if ((int32_t)(ui.busy_detail[i] - before) > 0) d[n++] = banks[i];
     }
     return n;
@@ -1279,9 +1287,19 @@ static void paint_list(void)
     paint_battery();
 }
 
+/* "VIA" and the name of the place, smaller when it is long. */
+static void paint_stop(const char *name, int y)
+{
+    const char *word = say("VIA", "经停");
+    int big = text_width(name, 1, 1) <= 220, x = 180 - (text_width(word, big, 1) + 8 + text_width(name, big, 1)) / 2;
+    text(x, y + !big * 3, word, big, 1, DIM);
+    text(x + text_width(word, big, 1) + 8, y + !big * 3, name, big, 1, INK);
+}
+
 static void paint_detail(void)
 {
     const Flight *f = chosen();
+    const int stop = stops(), top = places[stop].time;
     /* Whole minutes, so it only changes together with the clock and a full repaint. */
     int32_t left = (int32_t)(due(f) / 60) - (int32_t)(local_now() / 60);
     uint16_t ink = status_ink(f->status);
@@ -1291,32 +1309,33 @@ static void paint_detail(void)
     ring(f->status == ST_DEPARTED || left <= 0 ? 0 : left >= 60 ? 360 : left * 6, ink == INK ? AMBER : ink);
     if (han) { strcpy(line, "目的地"); if (f->dest[0] > '-') { strcat(line, " "); strcat(line, f->dest); } }
     centred(180, 22, han ? line : "DEPARTURE TO", 0, 2, DIM);
-    draw_bank(ui.number, 180, 44, SIZE_M, ui.cells[B_NUMBER]);
-    centred(180, 81 - han, f->airline, 0, 1, AMBER);
-    draw_bank(ui.city, 180, ui.city_size == SIZE_M ? 104 : ui.city_size == HAN_L ? 102 : 100, ui.city_size, ui.cells[B_CITY]);
-    draw_line(ui.time, 88, 152, SIZE_X, 2);
-    draw_line(ui.time + 2, 189, 152, SIZE_X, 2);
-    colon(180, 152, 62, 13, ui.time[0].ink);
+    draw_bank(ui.number, 180, places[stop].number, SIZE_M, ui.cells[B_NUMBER]);
+    centred(180, places[stop].airline - han, f->airline, 0, 1, AMBER);
+    draw_bank(ui.city, 180, places[stop].city - faces[ui.city_size].h / 2 + (ui.city_size == HAN_L ? 2 : 0), ui.city_size, ui.cells[B_CITY]);
+    if (stop) paint_stop(f->stop, places[stop].stop);
+    draw_line(ui.time, 88, top, SIZE_X, 2);
+    draw_line(ui.time + 2, 189, top, SIZE_X, 2);
+    colon(180, top, 62, 13, ui.time[0].ink);
     if (f->est && f->est / 60 != f->sched / 60) {
         clock_text(t, f->sched);
         memcpy(line, t, 2); line[2] = ':'; memcpy(line + 3, t + 2, 3);
-        centred(180 + SIDE_NOTE, 175, line, 0, 0, DIM);
-        fill(180 + SIDE_NOTE - text_width(line, 0, 0) / 2 - 3, 184, text_width(line, 0, 0) + 6, 1, DIM);
+        centred(180 + SIDE_NOTE, top + 23, line, 0, 0, DIM);
+        fill(180 + SIDE_NOTE - text_width(line, 0, 0) / 2 - 3, top + 32, text_width(line, 0, 0) + 6, 1, DIM);
     }
     if (left > 0 && left < 1000 && f->status != ST_DEPARTED && f->status != ST_CANCELLED) {
         int n = 0, v = (int)left;
         if (v >= 100) line[n++] = (char)('0' + v / 100);
         if (v >= 10) line[n++] = (char)('0' + v / 10 % 10);
         line[n++] = (char)('0' + v % 10); line[n] = 0;
-        centred(180 - SIDE_NOTE, 163, line, 1, 0, INK);
-        centred(180 - SIDE_NOTE, 185, say("MIN", "分钟"), 0, 1, DIM);
+        centred(180 - SIDE_NOTE, top + 11, line, 1, 0, INK);
+        centred(180 - SIDE_NOTE, top + 33, say("MIN", "分钟"), 0, 1, DIM);
     }
-    centred(180 - COLUMN, 219 - han, say("GATE", "登机口"), 0, 1, DIM);
-    centred(180, 219 - han, say("TERMINAL", "航站楼"), 0, 1, DIM);
-    centred(180 + COLUMN, 219 - han, say("CHECK-IN", "值机"), 0, 1, DIM);
-    draw_bank(ui.gate, 180 - COLUMN, 238, SIZE_M, ui.cells[B_GATE]);
-    draw_bank(ui.term, 180, 238, SIZE_M, ui.cells[B_TERM]);
-    draw_bank(ui.desk, 180 + COLUMN, 238, SIZE_M, ui.cells[B_DESK]);
+    centred(180 - COLUMN, places[stop].heads - han, say("GATE", "登机口"), 0, 1, DIM);
+    centred(180, places[stop].heads - han, say("TERMINAL", "航站楼"), 0, 1, DIM);
+    centred(180 + COLUMN, places[stop].heads - han, say("CHECK-IN", "值机"), 0, 1, DIM);
+    draw_bank(ui.gate, 180 - COLUMN, places[stop].banks, SIZE_M, ui.cells[B_GATE]);
+    draw_bank(ui.term, 180, places[stop].banks, SIZE_M, ui.cells[B_TERM]);
+    draw_bank(ui.desk, 180 + COLUMN, places[stop].banks, SIZE_M, ui.cells[B_DESK]);
     draw_bank(ui.status, 180, 284, han ? HAN_S : SIZE_S, ui.cells[B_STATUS]);
     if (ui.notice) paint_notice();
     else if (f->share[0]) centred(180, 317, f->share, 0, 1, DIM);

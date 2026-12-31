@@ -23,9 +23,9 @@ func table(_ s: Schedule, _ config: Config) -> String {
     let hm = DateFormatter()
     hm.locale = Locale(identifier: "en_US_POSIX"); hm.timeZone = s.zone; hm.dateFormat = "HH:mm"
     func pad(_ t: String, _ n: Int) -> String { t.count >= n ? String(t.prefix(n)) : t + String(repeating: " ", count: max(1, n - t.count - t.filter { badgeFont.contains($0) }.count)) }
-    let rows = s.current(config, now: Date()).map { config.chinese ? $0.inChinese : $0 }.map { f in
+    let rows = s.current(config, now: Date()).map { config.chinese ? $0.inChinese() : $0 }.map { f in
         [pad(hm.string(from: f.scheduled), 6), pad(f.estimated.map(hm.string) ?? "", 6), pad(f.number, 8), pad(f.place, 4),
-         pad(f.city, 20), pad(f.gate, 5), pad(f.terminal, 4), pad(f.desk, 5), pad("\(f.status)", 13), f.airline].joined(separator: " ")
+         pad(f.city, 20), pad(f.gate, 5), pad(f.terminal, 4), pad(f.desk, 5), pad("\(f.status)", 13), f.airline + (f.stop.isEmpty ? "" : ", via \(f.stopCity)")].joined(separator: " ")
     }
     return ([s.note, "\(s.name)  departures  \(hm.string(from: Date()))"] + rows + [s.source]).filter { !$0.isEmpty }.joined(separator: "\n")
 }
@@ -52,10 +52,10 @@ final class Daemon {
         config = try Config.load(configURL)
         _ = try makeProvider(config)
         choose()
-        link.compose = { [unowned self] room, chinese in
-            if config.chinese, !chinese, !untranslated { log("this badge firmware has no Chinese, sending English") }
-            untranslated = config.chinese && !chinese
-            return schedule.map { $0.payload(self.config, now: Date(), room: room, chinese: chinese) }
+        link.compose = { [unowned self] room, font, stops in
+            if config.chinese, font.isEmpty, !untranslated { log("this badge firmware has no Chinese, sending English") }
+            untranslated = config.chinese && font.isEmpty
+            return schedule.map { $0.payload(self.config, now: Date(), room: room, font: font, stops: stops) }
         }
         link.settings = { [unowned self] in Wire.settings(self.config) }
         link.onState = { [unowned self] s in
@@ -72,7 +72,7 @@ final class Daemon {
                 log("staying with \(link.name), run \"fids forget\" to use another badge")
             }
         }
-        link.onRefresh = { [unowned self] in gate.woken(); refresh(minimumAge: config.metered ? Double(config.refreshSeconds) : 15) }
+        link.onRefresh = { [unowned self] in gate.woken(); refresh(minimumAge: config.metered ? Double(config.interval(after: schedule)) : 15) }
         link.onReady = { [unowned self] in gate.connected(); link.requestDiag() }
         link.onDiag = { [unowned self] d in
             note(Self.decode(d), Power(diagnostics: d)); save(); poll()
@@ -87,7 +87,7 @@ final class Daemon {
     }
 
     func note(_ diag: Diag, _ power: Power?) {
-        let restarted = state.diag.map { diag.uptime < $0.uptime } ?? true
+        let restarted = state.diag.map { diag.uptime < $0.uptime } ?? true || power?.firmware != state.power?.firmware
         if let p = power {
             if restarted {
                 log("firmware \(p.firmware), up \(diag.uptime) s after \(p.restart), \(p.summary)")
@@ -201,7 +201,7 @@ final class Daemon {
             // Whether it goes out is decided when the badge answers, see onDiag.
             let next = DispatchWorkItem { self.gate.expired(); self.link.requestDiag() }
             self.wake = next
-            DispatchQueue.main.asyncAfter(deadline: .now() + Double(config.refreshSeconds), execute: next)
+            DispatchQueue.main.asyncAfter(deadline: .now() + Double(config.interval(after: self.schedule)), execute: next)
         }
     }
     func report(_ error: String) {

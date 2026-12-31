@@ -16,7 +16,7 @@ enum { BOARD_SCREEN_S = 60, BOARD_STAY = 0xffff };
 typedef struct {
     uint32_t sched, est;            /* airport local seconds since 2000-01-01, est 0 = none */
     uint8_t status;
-    char number[9], dest[5], gate[6], term[5], desk[9], city[25], airline[25], share[17];
+    char number[9], dest[5], gate[6], term[5], desk[9], city[25], airline[25], stop[25], share[17];
 } Flight;
 
 typedef struct {

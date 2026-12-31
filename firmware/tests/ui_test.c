@@ -24,7 +24,7 @@ static void make(Board *b, int count)
 {
     memset(b, 0, sizeof(*b)); b->local = 23 * 3600 + 50 * 60; b->fetched = b->local; b->page_seconds = 12; b->stale_seconds = 900; b->screen_seconds = BOARD_SCREEN_S; b->count = (uint8_t)count;
     for (int i = 0; i < count; i++) { Flight *f = &b->flights[i]; f->sched = b->local + 300 + (uint32_t)i * 420; f->status = (uint8_t)(i % ST_COUNT); if (i % 3 == 1) f->est = f->sched + 1500;
-        snprintf(f->number, 9, "CX%d", 100 + i * 37); strcpy(f->dest, "NRT"); snprintf(f->gate, 6, "%d", i * 9); strcpy(f->city, i % 2 ? "Kuala Lumpur" : "Seoul"); }
+        snprintf(f->number, 9, "CX%d", 100 + i * 37); strcpy(f->dest, "NRT"); snprintf(f->gate, 6, "%d", i * 9); strcpy(f->city, i % 2 ? "Kuala Lumpur" : "Seoul"); if (i % 4 == 2) strcpy(f->stop, i % 8 == 2 ? "Bangkok" : "A Name of 24 Characters."); }
 }
 static void press(int button) { ui_button(now, button, 0); }
 static void click(void) { press(BUTTON_SCREEN); run(DOUBLE_MS + 66, 0); }                     /* one press, long enough to count as one */
@@ -149,7 +149,7 @@ static void translate(Board *b)
 {
     static const char *const names[] = {"上海虹桥", "三亚", "伊斯坦布尔", "新加坡", "Kuala Lumpur", "巴音布鲁克", "", "\xe9\xbe\x98\xe9\xbe\x98", "沈阳"};
     b->flags |= BOARD_CHINESE; strcpy(b->airport, "北京首都 PEK");
-    for (int i = 0; i < b->count; i++) { strcpy(b->flights[i].city, names[i % 9]); strcpy(b->flights[i].airline, i % 4 ? "埃塞俄比亚航空" : "Nobody Air"); strcpy(b->flights[i].share, "经停 TPE"); }
+    for (int i = 0; i < b->count; i++) { strcpy(b->flights[i].city, names[i % 9]); strcpy(b->flights[i].airline, i % 4 ? "埃塞俄比亚航空" : "Nobody Air"); strcpy(b->flights[i].share, "经停 TPE"); strcpy(b->flights[i].stop, i % 5 == 1 ? names[i % 9] : i % 5 == 3 ? "上海虹桥上海虹桥" : ""); }
 }
 static void words(Board *b)
 {
@@ -162,7 +162,7 @@ static void words(Board *b)
     for (i = 0; i < 4; i++) assert(ui.list[0][CITY_AT + i].to == position(HAN_S, (unsigned[]){0x4e0a, 0x6d77, 0x8679, 0x6865}[i]) && ui.list[0][CITY_AT + i].to >= DRUM_SIZE);
     assert(ui.list[4][CITY_AT].to == position(SIZE_S, 'N') && ui.list[4][CITY_AT + 3].to == 0);             /* no Chinese name: the code */
     tap_at(180, ROW_TOP + ROWS * ROW_PITCH + 6); run(3000, 1); tap_at(180, ROW_TOP + ROWS * ROW_PITCH + 6); run(700, 1);
-    for (k = 0; k < 9; k++) { open_flight(k); run(150, 1); assert(ui.city_size == (chinese(b->flights[k].city) ? HAN_L : strlen(b->flights[k].city) > D_CITY ? SIZE_M : SIZE_L)); run(1200, 1); }
+    for (k = 0; k < 9; k++) { open_flight(k); run(150, 1); assert(ui.city_size == (chinese(b->flights[k].city) ? b->flights[k].stop[0] ? HAN_M : HAN_L : b->flights[k].stop[0] || strlen(b->flights[k].city) > D_CITY ? SIZE_M : SIZE_L)); run(1200, 1); }
     ui_board(&other, now); run(300, 1); ui_board(b, now); run(300, 1); assert(ui_mode() == MODE_DETAIL); close_flight(); run(1000, 1);
     ui_button(now, BUTTON_NEXT, 1); run(300, 1); open_volume(); run(600, 1); close_volume(); open_menu(); run(700, 1);
     switch_off(); run(300, 1); ui_board(&other, now); assert(ui.menu == MENU_LEAVES); run(1000, 1); ui_board(b, now); run(FAREWELL_MS, 0); assert(ui_off());   /* it still switches off */

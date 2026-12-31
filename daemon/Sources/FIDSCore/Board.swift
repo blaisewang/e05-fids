@@ -10,6 +10,8 @@ public struct Flight: Equatable {
     public var estimated: Date?
     public var status = Status.scheduled
     public var number = "", place = "", city = "", airline = "", gate = "", terminal = "", desk = "", footnote = ""
+    /// Where it lands on the way, code and name. Empty for a direct flight.
+    public var stop = "", stopCity = ""
     public var due: Date { estimated ?? scheduled }
     public init(scheduled: Date) { self.scheduled = scheduled }
 }
@@ -37,10 +39,11 @@ public struct Schedule {
     }
 
     /// Board format version 1, see docs/protocol.md.
-    /// `room` is the number of flights the badge can hold, `chinese` whether its firmware has the characters.
-    public func payload(_ config: Config, now: Date, room: Int = .max, chinese: Bool = true) -> Data {
-        let translate = chinese && config.chinese
-        let list = current(config, now: now, room: room).map { translate ? $0.inChinese : $0 }
+    /// `room` is the number of flights the badge can hold, `font` the Chinese characters its firmware has, if any,
+    /// and `stops` tells if it has a line for a stop on the way.
+    public func payload(_ config: Config, now: Date, room: Int = .max, font: Set<Character> = badgeFont, stops: Bool = true) -> Data {
+        let translate = !font.isEmpty && config.chinese, font = translate ? font : []
+        let list = current(config, now: now, room: room).map { translate ? $0.inChinese(font) : $0 }
         var d = Data("F1".utf8)
         var flags: UInt8 = demo ? 8 : 0
         if config.touch.swapXY { flags |= 1 }
@@ -53,8 +56,9 @@ public struct Schedule {
         d.le(UInt16(config.pageSeconds))
         d.append(contentsOf: [UInt8(list.count), 128])
         d.field(iata, 4)
-        d.field(translate ? Chinese.airports[iata].map { "\($0) \(iata)" } ?? name : name, 24, chinese: translate)
-        d.le(UInt16(min(65535, max(600, config.refreshSeconds * 3))))
+        d.field(translate ? Chinese.airports[iata].map { "\($0) \(iata)" } ?? name : name, 24, font: font)
+        // Stale after three missed downloads. They pause while the screen is dark, so half an hour is no reason yet.
+        d.le(UInt16(min(65535, max(1800, config.interval(after: self) * 3))))
         d.le(config.screenSeconds == 0 ? UInt16.max : UInt16(config.screenSeconds))
         d.le(local(fetched))
         for f in list {
@@ -62,7 +66,10 @@ public struct Schedule {
             d.le(f.estimated.map(local) ?? 0)
             d.append(contentsOf: [f.status.rawValue, 0])
             d.field(f.number, 8); d.field(f.place, 4); d.field(f.gate, 5); d.field(f.terminal, 4)
-            d.field(f.desk, 8); d.field(f.city, 24, chinese: translate); d.field(f.airline, 24, chinese: translate); d.field("", 24); d.field(f.footnote, 16, chinese: translate)
+            d.field(f.desk, 8); d.field(f.city, 24, font: font); d.field(f.airline, 24, font: font); d.field(stops ? f.stopCity : "", 24, font: font)
+            // An older badge has the stop in the small print, where only three characters more fit.
+            let short = translate && f.stopCity.count > 3 ? f.stop : translate ? f.stopCity : f.stop
+            d.field(stops || f.stop.isEmpty ? f.footnote : (translate ? "经停 " : "VIA ") + short, 16, font: font)
             d.append(0)
         }
         return d
@@ -76,10 +83,10 @@ public struct Schedule {
 
 extension Data {
     mutating func le<T: FixedWidthInteger>(_ v: T) { Swift.withUnsafeBytes(of: v.littleEndian) { append(contentsOf: $0) } }
-    /// Printable ASCII only, cut at a word when it is too long, NUL padded. With `chinese`
-    /// a text stays as it is when the badge has all its characters, three bytes each.
-    mutating func field(_ text: String, _ size: Int, chinese: Bool = false) {
-        if chinese, text.contains(where: badgeFont.contains), text.allSatisfy({ badgeFont.contains($0) || (" "..."~").contains($0) }) {
+    /// Printable ASCII only, cut at a word when it is too long, NUL padded. A text
+    /// stays as it is when `font` has all its Chinese characters, three bytes each.
+    mutating func field(_ text: String, _ size: Int, font: Set<Character> = []) {
+        if text.contains(where: font.contains), text.allSatisfy({ font.contains($0) || (" "..."~").contains($0) }) {
             var bytes = [UInt8]()
             for c in text {
                 guard bytes.count + c.utf8.count <= size else { break }
@@ -113,6 +120,16 @@ public enum Wire {
     public static func settings(_ config: Config) -> Data {
         frame(Command.settings, Data([UInt8(config.brightness), UInt8(config.volume)]))
     }
+
+    /// The Chinese characters of a badge, from its HELLO reply: none before 1.2.0, which did not count them yet.
+    public static func font(hello: Data) -> Set<Character> {
+        let b = [UInt8](hello)
+        guard b.count >= 3, b[2] & 2 != 0 else { return [] }
+        return b.count >= 5 && Int(b[3]) | Int(b[4]) << 8 >= badgeFont.count ? badgeFont : firstFont
+    }
+
+    /// Whether a badge shows a stop on the way, from its HELLO reply.
+    public static func stops(hello: Data) -> Bool { hello.count >= 3 && [UInt8](hello)[2] & 4 != 0 }
 
     /// The common zlib CRC-32.
     public static func crc32(_ data: Data) -> UInt32 {

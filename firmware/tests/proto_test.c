@@ -47,8 +47,8 @@ int main(void)
 {
     static uint8_t b[BOARD_BYTES]; uint8_t junk[300]; unsigned n, i, split; int before;
     assert(proto_crc32((const uint8_t *)"123456789", 9) == 0xcbf43926u);
-    p.send = send; p.board = on_board; p.settings = on_settings; proto_reset(&p);
-    frame(CMD_HELLO, NULL, 0, 1); assert(out_n == 9 && out[6] == 2 && out[7] == BOARD_FLIGHTS && out[8] == (FEATURE_SETTINGS | FEATURE_CHINESE)); out_n = 0;
+    p.send = send; p.board = on_board; p.settings = on_settings; p.characters = 907; proto_reset(&p);
+    frame(CMD_HELLO, NULL, 0, 1); assert(out_n == 11 && (out[9] | out[10] << 8) == 907 && out[6] == 2 && out[7] == BOARD_FLIGHTS && out[8] == (FEATURE_SETTINGS | FEATURE_CHINESE | FEATURE_STOP)); out_n = 0;
     for (i = 0; i < 6; i++) {   /* brightness and volume, more bytes are for later */
         static const uint8_t s[6][4] = {{60, 30, 2, RC_OK}, {1, 0, 4, RC_OK}, {100, 100, 2, RC_OK}, {0, 30, 2, RC_CONTENT}, {50, 101, 2, RC_CONTENT}, {50, 0, 1, RC_LENGTH}};
         light = loud = 0xff; frame(CMD_SETTINGS, s[i], s[i][2], 3); assert(last_code(CMD_SETTINGS) == s[i][3]);

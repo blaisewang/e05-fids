@@ -14,6 +14,7 @@
 #include "system/user_cfg.h"
 #include "e05_runtime.h"
 #include "fids_runtime.h"
+#include "han.h"
 #include "proto.h"
 #include "power.h"
 #include "sound.h"
@@ -201,6 +202,7 @@ static int fids_init(void)
     proto.board = accept_board;
     proto.diag = diagnostics;
     proto.settings = accept_settings;
+    proto.characters = (uint16_t)han_count();
     proto_reset(&proto);
     adc_add_sample_ch(AD_CH_IO_PC10);
     ready = 1;

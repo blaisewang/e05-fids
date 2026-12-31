@@ -10,7 +10,7 @@ func feed(_ d: Data) -> [(command: UInt8, body: Data)] {
     let n = [UInt8](d).withUnsafeBufferPointer { sim_feed($0.baseAddress, UInt32($0.count), &out, 1024) }
     return p.feed(Data(out.prefix(Int(n))))
 }
-func reset() { sim_reset(); equal([UInt8](feed(Wire.frame(Wire.Command.hello))[0].body), [2, 30, 3]) }
+func reset() { sim_reset(); let hello = feed(Wire.frame(Wire.Command.hello))[0].body; equal([UInt8](hello.prefix(3)), [2, 30, 7]); equal(Wire.font(hello: hello), badgeFont) }
 /// Uploads through the firmware's receiver the way Link does. Returns the commit code.
 func deliver(_ payload: Data, packet: Int = 244, damage: Bool = false) -> UInt8 {
     var last: (command: UInt8, body: Data)?
@@ -69,7 +69,7 @@ let days = try JSONDecoder().decode([HongKong.Day].self, from: Data(hkg.utf8))
 let flights = HongKong.parse(days + days, cities: ["SIN": "Singapore/SIN"], airlines: ["SIA": "Singapore Airlines"])
 equal(flights.count, 7)
 equal(flights.map(\.status), [.departed, .delayed, .estimated, .finalCall, .cancelled, .boardingSoon, .scheduled])
-equal(flights[0].place, "KIX"); equal(flights[0].footnote, "VIA TPE"); equal(flights[2].footnote, "CX2 QR3")
+equal(flights[0].place, "KIX"); equal([flights[0].stop, flights[0].footnote], ["TPE", "JL7054"]); equal(flights[2].footnote, "CX2 QR3")
 equal(flights[1].estimated!.timeIntervalSince(flights[1].scheduled), 1800); equal(flights[1].city, "Singapore"); equal(flights[3].city, "DXB")
 
 // Taoyuan: Big5, code shares folded onto the operating flight
@@ -78,11 +78,20 @@ let tpe = """
 2,D,AA,美國航空              ,8366,D12,2026/12/28,00:05:00,2026/12/28,00:25:15,SFO,San Francisco,舊金山,出發DEPARTED           ,        ,,,,   ,9   
 2,D,JX,星宇航空              ,  12,D12,2026/12/28,00:05:00,2026/12/28,00:25:15,SFO,San Francisco/Intl,舊金山,出發DEPARTED           ,A350-100,,,,   ,9   
 1,D,CI,中華航空              , 100, D5,2026/12/28,09:00:00,2026/12/28,09:40:00,NRT,Tokyo-Narita,東京成田,時間更改SCHEDULE CHANGE,A350-900,,,,   ,6   
+2,D,CI,中華航空              , 116,   ,2026/12/29,16:25:00,2026/12/29,16:25:00,FUK,Fukuoka,福岡,,-,,,,   ,3   
+2,D,JL,日本航空              ,5128,   ,2026/12/29,16:25:00,2026/12/29,16:25:00,FUK,Fukuoka,福岡,,,,,,   ,3   
+2,D,BR,長榮航空              , 102,   ,2026/12/29,16:25:00,2026/12/29,16:25:00,FUK,Fukuoka,福岡,,-,,,,   ,6   
+2,D,CI,中華航空              , 128,   ,2026/12/29,16:30:00,2026/12/29,16:30:00,KIX,Osaka,大阪,,-,,,,   ,3   
+2,D,JL,日本航空              ,5130,   ,2026/12/29,16:30:00,2026/12/29,16:30:00,KIX,Osaka,大阪,,,,,,   ,3   
+2,D,BR,長榮航空              ,  67, C6,2026/12/28,09:05:00,2026/12/28,09:05:00,BKK,Bangkok/Suvarnabhumi,曼谷/蘇凡納布,準時ON TIME,B777-300,LHR,London/Heathrow,倫敦,   ,6   
+2,D,TG,泰國航空              ,6303, C6,2026/12/28,09:05:00,2026/12/28,09:05:00,BKK,Bangkok/Suvarnabhumi,曼谷/蘇凡納布,準時ON TIME,        ,LHR,London/Heathrow,倫敦,   ,6   
 1,A,Z2,菲亞航                , 128, A9,2026/12/28,00:00:00,2026/12/28,00:21:20,MNL,Manila,馬尼拉,已到ARRIVED            ,A320-216,,,,03 ,    
 """
 let raw = tpe.data(using: big5)!, out = Taoyuan.parse(raw)
-equal(out.map(\.number), ["JX12", "CI100"]); equal(out[0].footnote, "AA8366"); equal(out[0].city, "San Francisco");  // arrival lines are skipped
+equal(out.map(\.number), ["JX12", "CI100", "CI116", "BR102", "CI128", "BR67"]); equal(out[2...4].map(\.footnote), ["", "", "JL5130"]); equal(out[0].footnote, "AA8366"); equal(out[0].city, "San Francisco");  // arrival lines are skipped
  equal(out[1].status, .delayed); equal(out[1].airline, "China Airlines")
+equal([out[5].place, out[5].city, out[5].stop, out[5].stopCity, out[5].footnote], ["LHR", "London", "BKK", "Bangkok", "TG6303"])       // where it ends, and the stop on the way
+equal([out[5].inChinese().city, out[5].inChinese().stopCity, out[5].inChinese([]).stopCity], ["伦敦", "曼谷", "Bangkok"])
 
 // External command and configuration
 let custom = try CommandProvider.parse(Data(#"{"airport":"SIN","name":"Singapore","timezone":"Asia/Singapore","flights":[{"scheduled":"2026-12-29T20:15:00+08:00","number":"SQ 12","place":"LAX","gate":"A1","status":"Boarding"}]}"#.utf8), now: Date())
@@ -92,6 +101,12 @@ equal(Config().provider, "aerodatabox"); equal(Config().airport, "PEK"); equal(C
 let partial = try JSONDecoder().decode(Config.self, from: Data(#"{"provider":"tpe","refreshSeconds":1,"airlines":["ci"]}"#.utf8))
 equal(partial.screenSeconds, 60); equal(partial.refreshSeconds, 30); equal(partial.airlines, ["CI"]); equal(partial.pageSeconds, 12)
 equal(try JSONDecoder().decode(Config.self, from: JSONEncoder().encode(Config())), Config())
+// Pace: each public feed has its own, also while it stands in for an airport without quota
+let paced = try JSONDecoder().decode(Config.self, from: Data(#"{"refreshSeconds":3600,"refreshByProvider":{"HKG":120,"command":5}}"#.utf8))
+equal(paced.refreshByProvider, ["hkg": 120, "tpe": 300, "command": 30]); equal(paced.interval(after: nil), 3600); equal(partial.interval(after: nil), 300)
+var standIn = Schedule(iata: "HKG", name: "", zone: HongKong.zone, flights: [], fetched: Date()); equal(paced.interval(after: standIn), 3600)
+func stale(_ s: Schedule, _ c: Config) -> Int { let p = s.payload(c, now: Date()); return Int(p[40]) | Int(p[41]) << 8 }
+equal(stale(standIn, paced), 10800); standIn.note = "no quota"; equal(paced.interval(after: standIn), 120); equal(stale(standIn, paced), 1800)
 
 // AeroDataBox: a cut-down real answer for PEK
 func leg(_ number: String, _ share: String, _ status: String, _ time: String, _ revised: String, _ to: String, _ gate: String?, _ desk: String = "JK", airline: String = #"{"name":"Air China","iata":"CA"}"#) -> String {
@@ -107,13 +122,38 @@ let pek = "{\"departures\":[" + [
     leg("CA 1", op, "CanceledUncertain", "08:15", "08:15", sha, "1"), leg("CA 2", op, "Boarding", "08:16", "08:16", sha, "2")].joined(separator: ",") + "]}"
 let noon = format("yyyy-MM-dd HH:mm", TimeZone(identifier: "UTC")!).date(from: "2026-12-30 04:00")!
 let beijing = try AeroDataBox.parse(Data(pek.utf8), airport: "PEK", now: noon), b = beijing.flights
-equal(b.map(\.number), ["CA1857", "MU5110", "MU5118", "CA1517", "HU7237", "ET605", "CA1", "CA2"])
-equal(b.map(\.status), [.departed, .gateClosed, .scheduled, .delayed, .estimated, .cancelled, .scheduled, .boarding])
+equal(b.map(\.number), ["CA1857", "MU5110", "CA1517", "MU5118", "HU7237", "ET605", "CA1", "CA2"])
+equal(b.map(\.status), [.departed, .gateClosed, .delayed, .scheduled, .estimated, .cancelled, .scheduled, .boarding])
 equal(b.map(\.footnote).prefix(3), ["ZH1857", "HO5325", "DATA AERODATABOX"])
 equal(b[0].place, "JNH"); equal(b[0].city, "Jiaxing"); equal(b[1].desk, "EG"); equal(b[1].terminal, "T3"); equal(b[1].airline, "China Eastern")
 equal(b[4].city, "Xi'an"); equal(b[4].airline, "Hainan Airlines"); equal(b[5].desk, "101"); equal(b[5].airline, "Ethiopian Airlines"); equal(b[5].estimated, nil)
 equal(beijing.zone.secondsFromGMT(), 28800); equal(AeroDataBox.offset("2026-12-30 11:25-03:30")?.secondsFromGMT(), -12600)
 equal(try AeroDataBox.parse(Data("{}".utf8), airport: "PEK", now: noon).flights.count, 0)
+
+// Destinations without a code, flights that the feed does not mark as operated, and shared numbers without a gate
+func row(_ number: String, _ share: String, _ time: String, _ to: String, plane: String? = "A320", gate: String? = nil, terminal: String? = nil) -> String {
+    #"{"departure":{"scheduledTime":{"utc":"2026-12-30 \#(time)Z","local":"2026-12-30 14:00+06:00"},\#(gate.map { #""gate":"\#($0)","# } ?? "")"quality":[]},"arrival":{"airport":\#(to),\#(terminal.map { #""terminal":"\#($0)","# } ?? "")"quality":[]},"number":"\#(number)","status":"Unknown",\#(plane.map { #""aircraft":{"model":"\#($0)"},"# } ?? "")"codeshareStatus":"\#(share)"}"#
+}
+func answer(_ airport: String, _ rows: [String]) throws -> Schedule { try AeroDataBox.parse(Data("{\"departures\":[\(rows.joined(separator: ","))]}".utf8), airport: airport, now: noon) }
+func seen(_ rows: [String]) throws -> [String] { try answer("SZX", rows).flights.map { "\($0.number) \($0.place) \($0.city) \($0.stop.isEmpty ? "" : "via \($0.stopCity) ")\($0.footnote)" } }
+func named(_ n: String) -> String { #"{"name":"\#(n)"}"# }
+func coded(_ c: String, _ n: String) -> String { #"{"iata":"\#(c)","name":"\#(n)"}"# }
+let maybe = "Unknown", credit = "DATA AERODATABOX"
+equal(try seen([row("MU 1", maybe, "04:00", named("Shanghai Pudong"), plane: nil), row("CA 2", maybe, "04:00", coded("PVG", "Shanghai")), row("3U 3", maybe, "04:00", named("Shanghai"), plane: nil)]), ["CA2 PVG Shanghai MU1 3U3"])
+equal(try seen([row("CA 1", op, "04:00", coded("CTU", "Chengdu")), row("CA 2", op, "05:00", coded("TFU", "Chengdu")), row("ZH 2", cs, "05:00", named("Chengdu"), plane: nil)]), ["CA1 CTU Chengdu \(credit)", "CA2 TFU Chengdu ZH2"])
+equal(try seen([row("GX 1", op, "04:00", named("Ba")), row("HO 2", op, "04:05", named("Long-Poynt")), row("MF 3", op, "04:10", named("Syamyn")), row("9H 4", op, "04:15", coded("TEN", "Xi'an"))]),
+      ["GX1 BFJ Bijie \(credit)", "HO2 YLX Yulin Guangxi \(credit)", "MF3 XMN Xiamen \(credit)", "9H4 XIY Xi'an via Tongren \(credit)"])
+equal(try seen([row("AA 1", op, "04:00", coded("AEX", "Alexandria")), row("BA 2", cs, "04:00", named("Alexandria"), plane: nil)]), ["AA1 AEX Alexandria BA2"])
+equal(try seen([row("3L 1", op, "04:00", named("Alexandria")), row("9H 2", op, "04:05", coded("TEN", "Xi'an")), row("MU 3", cs, "04:05", named("Xi'an"), plane: nil)]), ["3L1 HBE Alexandria \(credit)", "9H2 XIY Xi'an via Tongren MU3"])
+equal(try seen([row("CZ 1", op, "04:00", named("Unknown")), row("GJ 2", cs, "04:00", named("Unknown")), row("CZ 3", op, "04:05", named("Nowhere"))]), ["CZ1 --- --- \(credit)", "CZ3 --- Nowhere \(credit)"])
+equal(try seen([row("CZ 1", op, "04:00", sha, terminal: "2"), row("MU 2", op, "04:00", sha, terminal: "2"), row("HO 3", cs, "04:00", sha)]), ["CZ1 SHA Shanghai \(credit)", "MU2 SHA Shanghai \(credit)"])      // whose number HO3 is, nobody says
+equal(try seen([row("LO 1", op, "04:00", sha), row("TK 2", op, "04:00", sha, terminal: "D"), row("JU 3", op, "04:00", sha)]), ["TK2 SHA Shanghai LO1 JU3"])
+equal(try seen([row("NH 1", op, "04:00", sha, gate: "5"), row("HD 2", op, "04:00", sha, gate: "5"), row("JL 3", op, "04:00", sha, gate: "6")]), ["NH1 SHA Shanghai HD2", "JL3 SHA Shanghai \(credit)"])
+equal(try seen([row("AV 4510", op, "04:00", sha, gate: "6"), row("BR 27", op, "04:00", sha, gate: "6"), row("CM 8014", op, "04:00", sha, gate: "6")]), ["BR27 SHA Shanghai AV4510 CM8014"])     // the airline's own number
+let west = try answer("URC", [row("APZ 12", op, "08:00", sha), row("VJA 34", op, "08:05", sha)])
+equal(west.zone.secondsFromGMT(), 28800); equal(west.flights[0].number, "YP12"); equal(west.flights[1].inChinese().airline.contains("越捷"), false)     // Xinjiang runs on Beijing time
+equal(try answer("ALA", [row("KC 1", op, "08:00", sha)]).zone.secondsFromGMT(), 21600)
+for (code, all) in AeroDataBox.names { expect(Chinese.airports[code] != nil && !all.isEmpty, code) }
 
 // Keys: even use, quota, refusal, fallback, recovery. Nothing here goes to the network.
 let box = FileManager.default.temporaryDirectory.appendingPathComponent("fids-check-\(UUID().uuidString)"), keyBox = box.appendingPathComponent("keys"), stateFile = box.appendingPathComponent("state/quota.json")
@@ -169,7 +209,7 @@ let payload = schedule.payload(c, now: now)
 for packet in [20, 23, 100, 182, 244] { equal(deliver(payload, packet: packet), 0) }
 equal(sim_boards(), 5); equal(sim_flights(), 6)
 let day = UInt32(calendar(TimeZone(identifier: "UTC")!).dateComponents([.day], from: Date(timeIntervalSince1970: 946_684_800), to: Date(timeIntervalSince1970: 1_798_502_400)).day!) * 86400
-equal(row(0), ["UO1", "NRT", "NRT", "HKE", "201", "T2", "R", "CX2 QR3", "1", "\(day + 72000)", "\(day + 72300)"])
+equal(row(0), ["UO1", "NRT", "NRT", "HKE", "201", "T2", "R", "CX2 QR3", "1", "\(day + 72000)", "\(day + 72300)", ""])
 equal(row(5)[0], "SQ899"); equal(row(5)[10], "\(day + 86400 + 1200)")
 equal(deliver(payload, damage: true), 3); equal(sim_boards(), 5)                  // damage leaves the old board
 c.airlines = ["EK"]; equal(schedule.current(c, now: now).map(\.number), ["EK383"]); c.airlines = []
@@ -201,18 +241,30 @@ for (code, name) in Chinese.airports { expect(code.count == 3 && (1...5).contain
 for (code, name) in Chinese.airlines { expect(code.count == 2 && (2...8).contains(name.count) && name.allSatisfy(badgeFont.contains), "\(code) \(name)") }
 expect(Chinese.airports.count > 600 && Chinese.airlines.count > 150, "names")
 equal(Int(sim_characters()), badgeFont.count); for c in badgeFont { expect(sim_has(c.unicodeScalars.first!.value) == 1, "\(c) is not in the firmware, run make_han.py") }
+for code in ["TWU", "VDH", "ONT"] { expect(Chinese.airports[code] != nil, code) }
+for code in ["9G", "RF", "NU", "HB", "BI", "7G"] { expect(Chinese.airlines[code] != nil && airlineNames[code] != nil, code) }
 for code in ["JNH", "NZH", "YTY"] { expect(Chinese.airports[code] != nil && AeroDataBox.codes.values.contains(code), code) }
-func chinese(_ s: String, _ n: Int) -> String { var d = Data(); d.field(s, n, chinese: true); equal(d.count, n); return String(decoding: d.prefix { $0 != 0 }, as: UTF8.self) }
+// An older font: a name that it cannot draw in full stays in English
+expect(firstFont.count == 907 && firstFont.isSubset(of: badgeFont) && badgeFont.count > 907, "fonts")
+for (hello, font) in [([2, 24], []), ([2, 30, 1], []), ([2, 30, 3], firstFont), ([2, 30, 3, 0x8b, 3], firstFont), ([2, 30, 3, 255, 255], badgeFont)] as [([UInt8], Set<Character>)] { equal(Wire.font(hello: Data(hello)), font) }
+var kushiro = Flight(scheduled: Date()); kushiro.number = "CI7520"; kushiro.place = "KUH"; kushiro.city = "Kushiro"
+equal(kushiro.inChinese().city, "钏路"); equal(kushiro.inChinese(firstFont).city, "Kushiro"); equal(kushiro.inChinese(firstFont).airline, "中华航空")
+func chinese(_ s: String, _ n: Int) -> String { var d = Data(); d.field(s, n, font: badgeFont); equal(d.count, n); return String(decoding: d.prefix { $0 != 0 }, as: UTF8.self) }
 equal(chinese("北京首都 PEK", 24), "北京首都 PEK"); equal(chinese("中国国际航空", 8), "中国"); equal(chinese("Zürich", 24), "Zurich"); equal(chinese("鑫淼", 24), "xin miao")
 equal(try JSONDecoder().decode(Config.self, from: Data(#"{"language":"zh-CN"}"#.utf8)).language, "zh"); equal(try JSONDecoder().decode(Config.self, from: Data(#"{"language":"fr"}"#.utf8)).language, "en")
 c.language = "zh"
-var mixed = beijing; mixed.flights[0].status = .scheduled; mixed.flights[1].status = .boarding; mixed.flights[1].place = "XXX"; mixed.flights[1].city = "Nowhere"; mixed.flights[2].footnote = "VIA TPE"
+var mixed = beijing; mixed.flights[0].status = .scheduled; mixed.flights[1].status = .boarding; mixed.flights[1].place = "XXX"; mixed.flights[1].city = "Nowhere"; mixed.flights[3].stop = "BNE"; mixed.flights[3].stopCity = "Brisbane"; mixed.flights[2].stop = "BKK"; mixed.flights[2].stopCity = "Bangkok"
 reset(); equal(deliver(mixed.payload(c, now: noon.addingTimeInterval(-1800))), 0); equal(sim_flights(), 8)
 let shown = (0..<8).map { row($0) }
 equal(Array(shown[0].prefix(4)), ["CA1857", "JNH", "嘉兴", "中国国际航空"]); equal(Array(shown[1].prefix(4)), ["MU5110", "XXX", "Nowhere", "中国东方航空"])
-expect(shown.contains { $0[0] == "MU5118" && $0[2] == "上海虹桥" && $0[7] == "经停 TPE" }, "via"); expect(shown.contains { $0[2] == "亚的斯" && $0[3] == "埃塞俄比亚航空" }, "ADD")
-equal(mixed.payload(c, now: noon)[3], 0x40); equal(mixed.payload(c, now: noon, chinese: false)[3], 0)            // firmware without the characters gets English
-equal(deliver(mixed.payload(c, now: noon, chinese: false)), 0); equal(row(1)[2].allSatisfy(\.isASCII), true)
+expect(shown.contains { $0[0] == "MU5118" && $0[2] == "上海虹桥" && $0[7] == "DATA AERODATABOX" && $0.last == "布里斯班" }, "via"); expect(shown.contains { $0[2] == "亚的斯" && $0[3] == "埃塞俄比亚航空" }, "ADD")
+equal(deliver(mixed.payload(c, now: noon.addingTimeInterval(-1800), stops: false)), 0)           // a badge without that line has it in the small print
+func small(_ number: String) -> [String] { (0..<8).map(row).filter { $0[0] == number }.flatMap { [$0[7], $0[11]] } }
+equal(small("CA1517"), ["经停 曼谷", ""]); equal(small("MU5118"), ["经停 BNE", ""])
+equal(deliver(mixed.payload(c, now: noon.addingTimeInterval(-1800), font: [], stops: false)), 0); equal(small("CA1517") + small("MU5118"), ["VIA BKK", "", "VIA BNE", ""])
+equal(Wire.stops(hello: Data([2, 30, 7, 1, 1])), true); equal(Wire.stops(hello: Data([2, 30, 3])), false)
+equal(mixed.payload(c, now: noon)[3], 0x40); equal(mixed.payload(c, now: noon, font: [])[3], 0)            // firmware without the characters gets English
+equal(deliver(mixed.payload(c, now: noon, font: [])), 0); equal(row(1)[2].allSatisfy(\.isASCII), true)
 var frames = [[UInt16]]()
 for language in ["en", "zh"] { c.language = language; equal(deliver(mixed.payload(c, now: noon)), 0); for r in [-1, 0] { var px = [UInt16](repeating: 0, count: 360 * 360); sim_render(Int32(r), &px); frames.append(px) } }
 expect(frames[0] != frames[2] && frames[1] != frames[3], "the two languages look the same"); c.language = "en"

@@ -8,8 +8,8 @@ final class Link: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     static let notify = CBUUID(string: "C2E6FD01-E966-1000-8000-BEF9C223DF6A")
     static let write = CBUUID(string: "C2E6FD02-E966-1000-8000-BEF9C223DF6A")
 
-    /// Gets the number of flights the badge can hold, and whether it has Chinese characters.
-    var compose: (Int, Bool) -> Data? = { _, _ in nil }
+    /// Gets the number of flights the badge can hold, and the Chinese characters it can draw.
+    var compose: (Int, Set<Character>, Bool) -> Data? = { _, _, _ in nil }
     /// Brightness and volume, for badges that take them.
     var settings: () -> Data? = { nil }
     var onRefresh: () -> Void = {}
@@ -26,8 +26,10 @@ final class Link: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
 
     private var central: CBCentralManager!
     private var peripheral: CBPeripheral?
+    /// The badge that macOS is to connect as soon as it hears it.
+    private var awaited: CBPeripheral?
     private var input: CBCharacteristic?
-    private var room = 24, tunable = false, chinese = false
+    private var room = 24, tunable = false, font = Set<Character>(), stops = false
     private var parser = Wire.Parser()
     private(set) var ready = false
     private var queue = [Data]()
@@ -35,6 +37,7 @@ final class Link: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     private var timer: DispatchWorkItem?
     private var rejected: [UUID: Date] = [:]
     private var seen: [UUID: String] = [:]
+    private var heard = false
     private var serial: UInt8 = 0
 
     func start() { central = CBCentralManager(delegate: self, queue: .main) }
@@ -62,6 +65,10 @@ final class Link: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     private func scan() {
         guard central.state == .poweredOn, peripheral == nil else { return }
         onState("searching")
+        // Ask for a known badge at once. The request has no deadline, so with a weak signal no
+        // advertisement is wasted. The scan goes on, it makes the Mac listen more often.
+        if wanted.isEmpty, let bound, rejected[bound].map({ $0 <= Date() }) ?? true,
+           let p = central.retrievePeripherals(withIdentifiers: [bound]).first { ask(p) }
         central.scanForPeripherals(withServices: [Self.service], options: [CBCentralManagerScanOptionAllowDuplicatesKey: true])
     }
 
@@ -72,26 +79,39 @@ final class Link: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
         let name = advertised ?? p.name ?? "badge"
         guard peripheral == nil else { return }
         if seen[p.identifier] != name { seen[p.identifier] = name; onFound("found \(name), advertised name \(advertised ?? "none"), signal \(rssi)") }
-        guard wanted.isEmpty ? bound == nil || bound == p.identifier : name == wanted else { return }
+        guard mine(p) else { return }
         if let t = rejected[p.identifier], t > Date() { return }
-        c.stopScan()
-        peripheral = p
         self.name = name
-        current = p.identifier
-        p.delegate = self
-        onState("connecting to \(name)")
-        c.connect(p)
-        expect("connection", 15)
+        if awaited != p { ask(p) }
+        if !heard { heard = true; onState("connecting to \(name)") }
+    }
+    private func mine(_ p: CBPeripheral) -> Bool {
+        wanted.isEmpty ? bound == nil || bound == p.identifier : (seen[p.identifier] ?? p.name) == wanted
+    }
+    private func ask(_ p: CBPeripheral) {
+        if let old = awaited, old != p { awaited = nil; central.cancelPeripheralConnection(old) }
+        awaited = p
+        central.connect(p)
     }
 
     func centralManager(_ c: CBCentralManager, didConnect p: CBPeripheral) {
+        // The configuration may name another badge by now.
+        guard p == awaited, mine(p) else { if p == awaited { awaited = nil }; return c.cancelPeripheralConnection(p) }
+        c.stopScan()
+        awaited = nil
+        peripheral = p
+        name = seen[p.identifier] ?? p.name ?? "badge"
+        current = p.identifier
+        p.delegate = self
         expect("service discovery", 15)
         p.discoverServices([Self.service])
     }
-    func centralManager(_ c: CBCentralManager, didFailToConnect p: CBPeripheral, error: Error?) { lost(error) }
-    func centralManager(_ c: CBCentralManager, didDisconnectPeripheral p: CBPeripheral, error: Error?) { lost(error) }
+    func centralManager(_ c: CBCentralManager, didFailToConnect p: CBPeripheral, error: Error?) { lost(p, error) }
+    func centralManager(_ c: CBCentralManager, didDisconnectPeripheral p: CBPeripheral, error: Error?) { lost(p, error) }
 
-    private func lost(_ error: Error?) {
+    private func lost(_ p: CBPeripheral, _ error: Error?) {
+        guard p == peripheral || p == awaited else { return }
+        central.stopScan()
         reset()
         onState("disconnected" + (error.map { ": \($0.localizedDescription)" } ?? ""))
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.scan() }
@@ -99,7 +119,7 @@ final class Link: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     private func reset() {
         timer?.cancel(); timer = nil
         peripheral?.delegate = nil
-        peripheral = nil; input = nil; ready = false
+        peripheral = nil; awaited = nil; heard = false; input = nil; ready = false
         queue = []; uploading = false; again = false
         parser = Wire.Parser()
     }
@@ -144,7 +164,8 @@ final class Link: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
                 guard body[body.startIndex] == 2 else { onState("badge speaks protocol \(body[body.startIndex]), this daemon needs 2: update the badge firmware"); reject(); return }
                 room = Int(body[body.startIndex + 1])
                 tunable = body.count >= 3 && body[body.startIndex + 2] & 1 != 0
-                chinese = body.count >= 3 && body[body.startIndex + 2] & 2 != 0
+                font = Wire.font(hello: body)
+                stops = Wire.stops(hello: body)
                 ready = true
                 if let real = peripheral?.name { name = real }
                 onState("connected to \(name)")
@@ -180,7 +201,7 @@ final class Link: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
 
     private func next() -> UInt8 { serial &+= 1; return serial }
     private func upload() {
-        guard let p = peripheral, let payload = compose(room, chinese) else { return }
+        guard let p = peripheral, let payload = compose(room, font, stops) else { return }
         uploading = true
         let packet = min(244, p.maximumWriteValueLength(for: .withoutResponse))
         expect("upload", 20)

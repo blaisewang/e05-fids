@@ -20,6 +20,7 @@ static atomic_int done, ccc, taken, touches, tunings;
 
 u16 sys_timer_add(void *p, void (*f)(void *), u32 ms) { (void)p; (void)ms; timer = f; return 1; }
 u32 sys_timer_get_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (u32)(t.tv_sec * 1000 + t.tv_nsec / 1000000); }
+int han_count(void) { return 907; }
 u32 rand32(void) { static atomic_uint v; return atomic_fetch_add(&v, 2654435761u); }
 /* The level on the line. Above 10000 the contact is closed but the converter still sees level - 10000. */
 static int line = 4095;
@@ -123,7 +124,7 @@ static void stuck(int s) { static const char m[] = "FAIL: deadlock between the r
 
 int main(void)
 {
-    static uint8_t b[BOARD_BYTES]; uint8_t on[2] = {1, 0}, r[3], d[240]; pthread_t t, u; unsigned i, at, k;
+    static uint8_t b[BOARD_BYTES]; uint8_t on[2] = {1, 0}, r[5], d[240]; pthread_t t, u; unsigned i, at, k;
     signal(SIGALRM, stuck); alarm(15);
     mock_init(); buttons();
     { uint8_t n[16]; assert(fids_read_name(0, NULL, 0) == 9 && fids_read_name(0, n, 16) == 9 && !memcmp(n, "FIDS-", 5) && fids_read_name(5, n, 2) == 2 && fids_read_name(9, n, 16) == 0); }
@@ -134,7 +135,7 @@ int main(void)
         if (i % 10 == 0) {              /* reconnect now and then, with replies possibly in flight */
             pthread_mutex_lock(&stack); e05_disconnected(CONN); e05_connected(CONN); pthread_mutex_unlock(&stack);
             write_attr(H_NOTIFY_CCC, on, 2);
-            frame(CMD_HELLO, NULL, 0); reply(CMD_HELLO, r, 3); assert(r[0] == 2 && r[1] == BOARD_FLIGHTS && r[2] == (FEATURE_SETTINGS | FEATURE_CHINESE));
+            frame(CMD_HELLO, NULL, 0); reply(CMD_HELLO, r, 5); assert((r[3] | r[4] << 8) == 907 && r[0] == 2 && r[1] == BOARD_FLIGHTS && r[2] == (FEATURE_SETTINGS | FEATURE_CHINESE | FEATURE_STOP));
             d[0] = 60; d[1] = 30; frame(CMD_SETTINGS, d, 2); reply(CMD_SETTINGS, r, 1); assert(r[0] == RC_OK);
             frame(CMD_DIAG, NULL, 0); reply(CMD_DIAG, d, 34 + POWER_DIAG); assert((d[32 + POWER_DIAG] | d[33 + POWER_DIAG] << 8) == 60 * 64); assert(d[28 + POWER_DIAG] == FIDS_VERSION_PATCH && d[31 + POWER_DIAG] == 1); assert(d[24] == 0xa5 && d[22 + POWER_DIAG] == 0xa5 && d[23 + POWER_DIAG] == key_level && d[24 + POWER_DIAG] == (3980 & 255) && d[25 + POWER_DIAG] == 3980 >> 8);
         }

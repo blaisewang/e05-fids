@@ -7,6 +7,8 @@ public struct Config: Codable, Equatable {
     public var airport = "PEK", fallback = "hkg"
     /// Seconds between downloads. Values below 30 are raised to 30.
     public var refreshSeconds = 1800
+    /// The same for single providers, by name. The public feeds are free and change every few minutes.
+    public var refreshByProvider = ["hkg": 300, "tpe": 300]
     /// Seconds each page of six flights stays on the badge.
     public var pageSeconds = 12
     /// Five pages. A badge that holds fewer gets as many as it says.
@@ -44,6 +46,11 @@ public struct Config: Codable, Equatable {
         }
     }
 
+    /// Seconds from the download that brought `last` to the next one. A stand-in for the airport keeps its own pace.
+    public func interval(after last: Schedule?) -> Int {
+        refreshByProvider[(last?.note.isEmpty == false ? fallback : provider).lowercased()] ?? refreshSeconds
+    }
+
     /// Every download costs quota.
     public var metered: Bool { provider.lowercased() == "aerodatabox" }
 
@@ -54,6 +61,7 @@ public struct Config: Codable, Equatable {
         airport = (try c.decodeIfPresent(String.self, forKey: .airport) ?? d.airport).uppercased()
         fallback = try c.decodeIfPresent(String.self, forKey: .fallback) ?? d.fallback
         refreshSeconds = max(30, try c.decodeIfPresent(Int.self, forKey: .refreshSeconds) ?? d.refreshSeconds)
+        for (name, seconds) in try c.decodeIfPresent([String: Int].self, forKey: .refreshByProvider) ?? [:] { refreshByProvider[name.lowercased()] = max(30, seconds) }
         pageSeconds = min(600, max(4, try c.decodeIfPresent(Int.self, forKey: .pageSeconds) ?? d.pageSeconds))
         maxFlights = min(30, max(1, try c.decodeIfPresent(Int.self, forKey: .maxFlights) ?? d.maxFlights))
         hoursAhead = min(24, max(1, try c.decodeIfPresent(Int.self, forKey: .hoursAhead) ?? d.hoursAhead))

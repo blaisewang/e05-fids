@@ -3,5 +3,5 @@
 /* package.py --release checks that the package carries the same version. */
 #define FIDS_VERSION_MAJOR 1
 #define FIDS_VERSION_MINOR 2
-#define FIDS_VERSION_PATCH 0
+#define FIDS_VERSION_PATCH 2
 #endif

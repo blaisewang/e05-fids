@@ -10,6 +10,7 @@
 | `airport` | `"PEK"` | `aerodatabox` 显示的机场，三字码 |
 | `fallback` | `"hkg"` | `aerodatabox` 没有可用额度时换成哪个数据源，留空则保留上次的航班 |
 | `refreshSeconds` | `1800` | 下载间隔，最小 30。两次下载之间，daemon 每 5 分钟用已下载的航班补满徽章，不消耗额度 |
+| `refreshByProvider` | `{"hkg": 300, "tpe": 300}` | 个别数据源单独的下载间隔，最小 30，没列出的用 `refreshSeconds`。作为 `fallback` 顶替时也按这里的间隔 |
 | `pageSeconds` | `12` | 每页停留时间 |
 | `maxFlights` | `30` | 每页 6 班，30 班是 5 页，也是固件上限 |
 | `hoursAhead` | `6` | 只显示几小时内的航班，1 到 24。深夜航班少时页数随之减少；一班都没有时显示接下来的 6 班 |
@@ -31,6 +32,7 @@
 - 需要 1.2.0 或更高版本的固件。固件较旧时照常显示英文，日志里会有一行说明。
 - 中文列表不显示登机口，把位置让给目的地。登机口在详情里看。
 - 没有译名的目的地，列表显示三字码，详情显示英文。
+- 固件较旧、字库里缺字时，用到这些字的名称改发英文，其余照常是中文。
 - 徽章不保存语言设置，重启后先显示英文，收到第一份航班后变成中文。
 
 徽章只带了用得到的汉字。增加译名后，要[重新生成字库](building.md#字库和预览图)，再重新构建固件。
@@ -55,7 +57,7 @@ AeroDataBox 的[条款](https://aerodatabox.com/terms) 6.1.6 不允许用多个�
 
 ## 香港和桃园
 
-香港和桃园用的是机场网站自己的公开数据，不需要密钥。它们不是有承诺的正式接口，格式可能变化。
+香港和桃园用的是机场网站自己的公开数据，不需要密钥。它们不是有承诺的正式接口，格式可能变化。因为不耗额度，默认每 5 分钟下载一次，用 `refreshByProvider` 调整。
 
 ## 其他机场
 
@@ -65,7 +67,7 @@ AeroDataBox 的[条款](https://aerodatabox.com/terms) 6.1.6 不允许用多个�
 {"airport": "SIN", "name": "Singapore", "timezone": "Asia/Singapore", "flights": [
   {"scheduled": "2026-12-29T20:15:00+08:00", "estimated": "2026-12-29T20:40:00+08:00",
    "number": "SQ12", "place": "LAX", "city": "Los Angeles", "airline": "Singapore Airlines",
-   "gate": "A1", "terminal": "T3", "desk": "5", "status": "delayed", "footnote": "VIA NRT"}]}
+   "gate": "A1", "terminal": "T3", "desk": "5", "status": "delayed", "via": "NRT", "footnote": "NH7012"}]}
 ```
 
-必填 `scheduled`、`number`、`place`。`status` 可用 `scheduled`、`estimated`、`boarding soon`、`boarding`、`final call`、`gate closed`、`departed`、`delayed`、`cancelled`。
+必填 `scheduled`、`number`、`place`。`via` 是经停地，填三字码或名称。`status` 可用 `scheduled`、`estimated`、`boarding soon`、`boarding`、`final call`、`gate closed`、`departed`、`delayed`、`cancelled`。

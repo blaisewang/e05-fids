@@ -21,7 +21,7 @@ static void accept_settings(uint8_t brightness, uint8_t volume) { settings = bri
 void sim_reset(void)
 {
     memset(&p, 0, sizeof(p));
-    p.send = sent; p.board = accept_board; p.settings = accept_settings;
+    p.send = sent; p.board = accept_board; p.settings = accept_settings; p.characters = (uint16_t)han_count();
     proto_reset(&p);
     boards = 0; replies = 0; settings = 0;
 }
@@ -42,8 +42,8 @@ int sim_flights(void) { return last.count; }
 int sim_row(int i, char *out, unsigned size)
 {
     const Flight *f = &last.flights[i];
-    return snprintf(out, size, "%s|%s|%s|%s|%s|%s|%s|%s|%d|%u|%u", f->number, f->dest, f->city, f->airline,
-                    f->gate, f->term, f->desk, f->share, f->status, (unsigned)f->sched, (unsigned)f->est);
+    return snprintf(out, size, "%s|%s|%s|%s|%s|%s|%s|%s|%d|%u|%u|%s", f->number, f->dest, f->city, f->airline,
+                    f->gate, f->term, f->desk, f->share, f->status, (unsigned)f->sched, (unsigned)f->est, f->stop);
 }
 int sim_render(int row, uint16_t *pixels)
 {

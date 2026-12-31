@@ -7,7 +7,7 @@
 enum { FRAME_MAX = 512, FRAME_HEAD = 6 };
 enum { CMD_HELLO = 0x10, CMD_BEGIN = 0x20, CMD_DATA = 0x21, CMD_COMMIT = 0x22,
        CMD_DIAG = 0x30, CMD_REFRESH = 0x40, CMD_SETTINGS = 0x50 };
-enum { FEATURE_SETTINGS = 1, FEATURE_CHINESE = 2 };     /* third byte of the HELLO reply */
+enum { FEATURE_SETTINGS = 1, FEATURE_CHINESE = 2, FEATURE_STOP = 4 };     /* third byte of the HELLO reply */
 enum { RC_OK, RC_LENGTH, RC_STATE, RC_CHECKSUM, RC_CONTENT, RC_UNKNOWN };
 
 typedef struct Proto {
@@ -18,6 +18,7 @@ typedef struct Proto {
     uint8_t rx[FRAME_MAX], serial, open;
     unsigned used, total, received;
     uint32_t rejected, accepted;
+    uint16_t characters;        /* Chinese ones in the font, so that the sender knows which */
     uint8_t payload[BOARD_BYTES];
     Board parsed;
 } Proto;
