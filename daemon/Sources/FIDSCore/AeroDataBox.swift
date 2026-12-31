@@ -147,7 +147,10 @@ public struct AeroDataBox: Provider {
     }
     /// The feed names some cities after the district the airport stands in.
     static let cities = ["XIY": "Xi'an", "DLU": "Dali", "DYG": "Zhangjiajie", "MFM": "Macau", "GMP": "Seoul", "TXN": "Huangshan",
-        "UBN": "Ulaanbaatar", "LED": "St Petersburg", "HND": "Tokyo Haneda", "NRT": "Tokyo Narita"]
+        "UBN": "Ulaanbaatar", "LED": "St Petersburg", "HND": "Tokyo Haneda", "NRT": "Tokyo Narita",
+        "JNH": "Jiaxing", "NZH": "Manzhouli", "YTY": "Yangzhou"]
+    /// Airports that it lists by name only, without their code.
+    static let codes = ["Jiaxing Nanhu": "JNH", "Manzhouli": "NZH", "Yangzhou Taizhou": "YTY"]
 
     static func parse(_ raw: Data, airport: String, now: Date) throws -> Schedule {
         let list = try JSONDecoder().decode(Answer.self, from: raw).departures ?? []
@@ -170,7 +173,7 @@ public struct AeroDataBox: Provider {
                 let number = { (e: Entry) in e.number.replacingOccurrences(of: " ", with: "") }
                 var f = Flight(scheduled: time)
                 f.number = number(e)
-                f.place = e.arrival.airport?.iata ?? "---"
+                f.place = e.arrival.airport?.iata ?? codes[e.arrival.airport?.name ?? ""] ?? "---"
                 f.city = cities[f.place] ?? e.arrival.airport?.name ?? f.place
                 f.airline = airlineNames[e.airline?.iata ?? String(f.number.prefix(2))]
                     ?? (e.airline?.name ?? "").split(separator: " ").joined(separator: " ")

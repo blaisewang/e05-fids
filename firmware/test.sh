@@ -7,10 +7,10 @@ flags=(-std=c99 -O2 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-s
 ( cc "${flags[@]}" tests/proto_test.c src/proto.c src/board.c -o "$t/proto" && "$t/proto" ) & a=$!
 ( cc "${flags[@]}" tests/safety_test.c -o "$t/safety" && "$t/safety" ) & e=$!
 ( cc "${flags[@]}" tests/fuel_test.c -o "$t/fuel" && "$t/fuel" ) & f=$!
-( cc "${flags[@]}" tests/sound_test.c -lm -o "$t/sound" && "$t/sound" ) & g=$!
+( cc "${flags[@]}" tests/sound_test.c src/han.c -lm -o "$t/sound" && "$t/sound" ) & g=$!
 ( cc "${flags[@]}" tests/ui_test.c -o "$t/ui" && "$t/ui" ) & b=$!
-( cc "${flags[@]}" tests/render.c -o "$t/render" && "$t/render" "$t" && \
-    cc "${flags[@]}" tests/demo.c -o "$t/demo" && "$t/demo" > /dev/null && echo 'PASS: reference frames and the preview render' ) & c=$!
+( cc "${flags[@]}" tests/render.c src/han.c -o "$t/render" && "$t/render" "$t" && \
+    cc "${flags[@]}" tests/demo.c src/han.c -o "$t/demo" && "$t/demo" > /dev/null && echo 'PASS: reference frames and the preview render' ) & c=$!
 ( cc -std=gnu11 -O1 -g -Wall -Werror -Wno-unused-parameter -fsanitize=thread -I tests/mock -I src \
     tests/runtime_test.c src/proto.c src/board.c -o "$t/runtime" && TSAN_OPTIONS=halt_on_error=1 "$t/runtime" ) & d=$!
 ( cc -std=gnu11 -O1 -g -Wall -Werror -Wno-unused-parameter -fsanitize=address,undefined -I tests/mock -I src \

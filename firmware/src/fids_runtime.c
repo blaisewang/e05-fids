@@ -57,7 +57,7 @@ static unsigned diagnostics(uint8_t *out, unsigned size)
 {
     uint32_t up = sys_timer_get_ms();
     unsigned i;
-    if (size < 32 + POWER_DIAG) return 0;
+    if (size < 34 + POWER_DIAG) return 0;
     memset(out, 0, 24);
     for (i = 0; i < 4; i++) { out[i] = up >> (8 * i); out[4 + i] = boards >> (8 * i); }
     touch_diag(out + 8);
@@ -75,7 +75,9 @@ static unsigned diagnostics(uint8_t *out, unsigned size)
     out[29 + POWER_DIAG] = brightness_now;
     out[30 + POWER_DIAG] = volume_now;
     out[31 + POWER_DIAG] = (uint8_t)speaker_state();
-    return 32 + POWER_DIAG;
+    i = memory_get_size(P_MEMORY_UNUSED) >> 4;
+    out[32 + POWER_DIAG] = i; out[33 + POWER_DIAG] = i >> 8;
+    return 34 + POWER_DIAG;
 }
 
 static void push_event(uint8_t kind, uint32_t at, int down, int x, int y)

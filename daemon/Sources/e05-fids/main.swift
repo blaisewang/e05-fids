@@ -6,6 +6,7 @@ let usage = """
 usage: e05-fids <command> [--config FILE]
   run    keep the badge up to date until stopped
   show   download once and print the board, no Bluetooth
+  language en|zh   words and names on the badge
 """
 var arguments = Array(CommandLine.arguments.dropFirst())
 var configURL = Config.defaultURL
@@ -21,8 +22,8 @@ func log(_ text: String) {
 func table(_ s: Schedule, _ config: Config) -> String {
     let hm = DateFormatter()
     hm.locale = Locale(identifier: "en_US_POSIX"); hm.timeZone = s.zone; hm.dateFormat = "HH:mm"
-    func pad(_ t: String, _ n: Int) -> String { t.count >= n ? String(t.prefix(n)) : t + String(repeating: " ", count: n - t.count) }
-    let rows = s.current(config, now: Date()).map { f in
+    func pad(_ t: String, _ n: Int) -> String { t.count >= n ? String(t.prefix(n)) : t + String(repeating: " ", count: max(1, n - t.count - t.filter { badgeFont.contains($0) }.count)) }
+    let rows = s.current(config, now: Date()).map { config.chinese ? $0.inChinese : $0 }.map { f in
         [pad(hm.string(from: f.scheduled), 6), pad(f.estimated.map(hm.string) ?? "", 6), pad(f.number, 8), pad(f.place, 4),
          pad(f.city, 20), pad(f.gate, 5), pad(f.terminal, 4), pad(f.desk, 5), pad("\(f.status)", 13), f.airline].joined(separator: " ")
     }
@@ -36,22 +37,26 @@ final class Daemon {
         var diag: Diag?
         var power: Power?
     }
-    struct Diag: Codable { var uptime = 0, boards = 0, reads = 0, failures = 0, raw = "", x = 0, y = 0, touchLine = 0, buttons = 0, screen = 0, keyLevel = 0, lastKey = 0, lit = true, brightness = 0, volume = 0, speaker = "" }
+    struct Diag: Codable { var uptime = 0, boards = 0, reads = 0, failures = 0, raw = "", x = 0, y = 0, touchLine = 0, buttons = 0, screen = 0, keyLevel = 0, lastKey = 0, lit = true, brightness = 0, volume = 0, speaker = "", freeMemory = 0 }
 
     var config: Config
     var schedule: Schedule?
     var state = State()
     let link = Link()
     var wake: DispatchWorkItem?
-    var fetching = false, gate = Gate(), held = "", lastFetch = Date.distantPast, powerLogged = Date.distantPast, watchUntil = Date.distantPast
+    var fetching = false, gate = Gate(), held = "", lowest = 0, lastFetch = Date.distantPast, powerLogged = Date.distantPast, watchUntil = Date.distantPast
     let statusURL = Config.directory.appendingPathComponent("status.json")
-    var signals = [DispatchSourceSignal]()
+    var signals = [DispatchSourceSignal](), untranslated = false
 
     init() throws {
         config = try Config.load(configURL)
         _ = try makeProvider(config)
         choose()
-        link.compose = { [unowned self] room in schedule.map { $0.payload(self.config, now: Date(), room: room) } }
+        link.compose = { [unowned self] room, chinese in
+            if config.chinese, !chinese, !untranslated { log("this badge firmware has no Chinese, sending English") }
+            untranslated = config.chinese && !chinese
+            return schedule.map { $0.payload(self.config, now: Date(), room: room, chinese: chinese) }
+        }
         link.settings = { [unowned self] in Wire.settings(self.config) }
         link.onState = { [unowned self] s in
             if s != state.link { log(s) }
@@ -92,6 +97,10 @@ final class Daemon {
                 log(p.summary + (diag.lit ? "" : ", screen off"))
             }
         }
+        if diag.freeMemory > 0, restarted || diag.freeMemory < lowest - 1024 {
+            lowest = diag.freeMemory
+            log("free memory \(diag.freeMemory / 1024) KB")
+        }
         if !diag.speaker.isEmpty, diag.speaker != state.diag?.speaker { log("speaker \(diag.speaker), volume \(diag.volume)%, brightness \(diag.brightness)%") }
         state.diag = diag; state.power = power
     }
@@ -108,7 +117,8 @@ final class Daemon {
                     touchLine: Int(b[16]), buttons: Int(b[17]), screen: Int(b[18]),
                     keyLevel: more ? Int(b[40]) | Int(b[41]) << 8 : 0, lastKey: more ? Int(b[42]) : 0, lit: !more || b[43] != 0,
                     brightness: tuned ? Int(b[45]) : 0, volume: tuned ? Int(b[46]) : 0,
-                    speaker: tuned ? Int(b[47]) < speaker.count ? speaker[Int(b[47])] : "?" : "")
+                    speaker: tuned ? Int(b[47]) < speaker.count ? speaker[Int(b[47])] : "?" : "",
+                    freeMemory: b.count >= 50 ? (Int(b[48]) | Int(b[49]) << 8) * 16 : 0)
     }
 
     func save() {
@@ -125,7 +135,8 @@ final class Daemon {
 
     func start() {
         for (number, action) in [(SIGHUP, { [unowned self] in log("reload"); refresh(minimumAge: 0) }),
-                                 (SIGUSR1, { [unowned self] in watchUntil = Date().addingTimeInterval(30); link.requestDiag() })] as [(Int32, () -> Void)] {
+                                 (SIGUSR1, { [unowned self] in watchUntil = Date().addingTimeInterval(30); link.requestDiag() }),
+                                 (SIGUSR2, { [unowned self] in log("new settings"); reread(); link.push() })] as [(Int32, () -> Void)] {
             signal(number, SIG_IGN)
             let s = DispatchSource.makeSignalSource(signal: number, queue: .main)
             s.setEventHandler(handler: action)
@@ -155,17 +166,21 @@ final class Daemon {
         }
     }
 
-    func refresh(minimumAge: Double) {
-        // A recent download is good enough: send it again so the badge gets an answer.
-        if Date().timeIntervalSince(lastFetch) < minimumAge { link.push(); return }
-        guard !fetching else { return }
-        wake?.cancel()
+    func reread() {
         do {
             let fresh = try Config.load(configURL)
             _ = try makeProvider(fresh)
             config = fresh
             choose()
         } catch { report("config ignored: \(error)") }
+    }
+
+    func refresh(minimumAge: Double) {
+        // A recent download is good enough: send it again so the badge gets an answer.
+        if Date().timeIntervalSince(lastFetch) < minimumAge { link.push(); return }
+        guard !fetching else { return }
+        wake?.cancel()
+        reread()
         let config = self.config
         guard link.ready else { gate.expired(); hold("no badge connected, the next download waits for it"); return }
         gate.started(); held = ""; fetching = true
@@ -205,6 +220,8 @@ do {
     case "show":
         let config = try Config.load(configURL)
         print(table(try await makeProvider(config).fetch(now: Date()), config))
+    case "language" where ["en", "zh"].contains(arguments.last):
+        try Config.set("language", to: arguments[1], in: configURL)
     default:
         print(usage)
         exit(arguments.isEmpty || arguments.first == "help" ? 0 : 2)

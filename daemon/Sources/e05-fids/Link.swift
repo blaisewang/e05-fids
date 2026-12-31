@@ -8,8 +8,8 @@ final class Link: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     static let notify = CBUUID(string: "C2E6FD01-E966-1000-8000-BEF9C223DF6A")
     static let write = CBUUID(string: "C2E6FD02-E966-1000-8000-BEF9C223DF6A")
 
-    /// Gets the number of flights the badge can hold.
-    var compose: (Int) -> Data? = { _ in nil }
+    /// Gets the number of flights the badge can hold, and whether it has Chinese characters.
+    var compose: (Int, Bool) -> Data? = { _, _ in nil }
     /// Brightness and volume, for badges that take them.
     var settings: () -> Data? = { nil }
     var onRefresh: () -> Void = {}
@@ -27,7 +27,7 @@ final class Link: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     private var central: CBCentralManager!
     private var peripheral: CBPeripheral?
     private var input: CBCharacteristic?
-    private var room = 24, tunable = false
+    private var room = 24, tunable = false, chinese = false
     private var parser = Wire.Parser()
     private(set) var ready = false
     private var queue = [Data]()
@@ -144,6 +144,7 @@ final class Link: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
                 guard body[body.startIndex] == 2 else { onState("badge speaks protocol \(body[body.startIndex]), this daemon needs 2: update the badge firmware"); reject(); return }
                 room = Int(body[body.startIndex + 1])
                 tunable = body.count >= 3 && body[body.startIndex + 2] & 1 != 0
+                chinese = body.count >= 3 && body[body.startIndex + 2] & 2 != 0
                 ready = true
                 if let real = peripheral?.name { name = real }
                 onState("connected to \(name)")
@@ -179,7 +180,7 @@ final class Link: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
 
     private func next() -> UInt8 { serial &+= 1; return serial }
     private func upload() {
-        guard let p = peripheral, let payload = compose(room) else { return }
+        guard let p = peripheral, let payload = compose(room, chinese) else { return }
         uploading = true
         let packet = min(244, p.maximumWriteValueLength(for: .withoutResponse))
         expect("upload", 20)

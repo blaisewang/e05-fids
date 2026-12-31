@@ -1,5 +1,5 @@
 /* Plays a short visit to the board and writes every second frame as RGB565 to stdout, for
- * tools/make_preview.py. */
+ * tools/make_preview.py. With "zh" in Chinese. */
 #include "../src/ui.c"
 #include "sample.h"
 #include <stdio.h>
@@ -18,10 +18,10 @@ static void touch(int x0, int y0, int x1, int y1)
 {
     ui_touch(now, 1, x0, y0); now += 25; ui_touch(now, 1, x1, y1); now += 25; ui_touch(now, 0, 0, 0);
 }
-int main(void)
+int main(int argc, char **argv)
 {
     static Board b;
-    sample_board(&b, 24);
+    (argc > 1 && !strcmp(argv[1], "zh") ? sample_chinese : sample_board)(&b, 24);
     ui_init("FIDS-7A3C", 7); ui_link(1); ui_power(82, 0, 0);
     ui_board(&b, now); play(4300);                                              /* the board arrives */
     touch(260, 180, 100, 180); play(3300);                                      /* next page */

@@ -5,6 +5,7 @@
 | 文件 | 来源 | 许可 |
 |---|---|---|
 | `firmware/fonts/*.ttf`，以及由它们生成的 `firmware/src/glyphs.inc` | [Barlow Condensed](https://github.com/jpt/barlow) | SIL OFL 1.1，见 `firmware/fonts/OFL.txt` |
+| `firmware/src/han.inc`，由思源黑体的轮廓生成，字体文件本身不在仓库里 | [Noto Sans SC](https://github.com/google/fonts/tree/main/ofl/notosanssc) | SIL OFL 1.1，见 `firmware/fonts/NotoSansSC-OFL.txt` |
 | `firmware/src/e05_diag.c`、`firmware/src/e05_diag.h` | [E05 Rescue Assistant](https://github.com/Binarytree200/E05-Private-DevKit) | [PolyForm Noncommercial 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0)，仅限非商业使用 |
 | `firmware/src/e05_runtime.h`、`firmware/src/lcd_jd9855_recovered.c` | 同上，在本项目中有改动 | 同上 |
 | `firmware/src/lcd_jd9855_init.inc` | 同上，内容是从 E05 原厂固件中提取的屏幕初始化数据 | 不在上述许可范围内，没有授权 |

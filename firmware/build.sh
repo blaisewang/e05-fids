@@ -8,7 +8,7 @@ tools="${E05_TOOLCHAIN:-$HOME/e05-deps/jieli-linux-toolchains-20260730.1}"
 image="${E05_BUILD_IMAGE:-e05-builder:local}"
 reference="${E05_REFERENCE:-$PWD/../../e05-rescue-assistant}/firmware"
 test -x "$tools/pi32v2/bin/clang" || { echo 'pi32v2 toolchain not found, set E05_TOOLCHAIN' >&2; exit 1; }
-test -f "$reference/elf_inspect.py" || { echo 'E05 board support not found, set E05_REFERENCE to a clone of the E05 DevKit, see README' >&2; exit 1; }
+test -f "$reference/elf_inspect.py" || { echo 'E05 board support not found, set E05_REFERENCE to a clone of the E05 DevKit, see docs/building.en.md' >&2; exit 1; }
 mkdir -p .build
 if [ "${1:-}" = dev ]; then dir="$PWD/.build/dev"; else dir="$(mktemp -d "$PWD/.build/release.XXXXXXXX")"; fi
 python3 -E prepare.py "$sdk" "$dir"

@@ -41,6 +41,10 @@ uninstall)  # stop and remove the app, keep the configuration
   stop; rm -rf "$app" "$plist"; echo "removed, configuration kept in $dir" ;;
 refresh)    # reread the configuration and download now
   launchctl kill HUP "$domain/$label" ;;
+language)   # en or zh, takes effect at once and downloads nothing
+  case "${2:-}" in en|zh) ;; *) echo 'usage: fids language en | zh'; exit 2 ;; esac
+  "$app/Contents/MacOS/e05-fids" language "$2"
+  launchctl kill USR2 "$domain/$label" ;;
 forget)     # use the next badge found instead of the current one
   rm -f "$dir/badge.id"; launchctl kill KILL "$domain/$label" ;;
 status)
@@ -59,5 +63,5 @@ show)       # print the board without Bluetooth
 config)
   "${EDITOR:-nano}" "$dir/config.json" ;;
 *)
-  echo "usage: fids install | uninstall | status | refresh | forget | diag | show | config"; exit 2 ;;
+  echo "usage: fids install | uninstall | status | refresh | language en | language zh | forget | diag | show | config"; exit 2 ;;
 esac

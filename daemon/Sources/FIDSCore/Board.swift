@@ -37,21 +37,23 @@ public struct Schedule {
     }
 
     /// Board format version 1, see docs/protocol.md.
-    /// `room` is the number of flights the badge can hold.
-    public func payload(_ config: Config, now: Date, room: Int = .max) -> Data {
-        let list = current(config, now: now, room: room)
+    /// `room` is the number of flights the badge can hold, `chinese` whether its firmware has the characters.
+    public func payload(_ config: Config, now: Date, room: Int = .max, chinese: Bool = true) -> Data {
+        let translate = chinese && config.chinese
+        let list = current(config, now: now, room: room).map { translate ? $0.inChinese : $0 }
         var d = Data("F1".utf8)
         var flags: UInt8 = demo ? 8 : 0
         if config.touch.swapXY { flags |= 1 }
         if config.touch.flipX { flags |= 2 }
         if config.touch.flipY { flags |= 4 }
         flags |= UInt8(config.screenKey) << 4
+        if translate { flags |= 0x40 }
         d.append(contentsOf: [1, flags])
         d.le(local(now))
         d.le(UInt16(config.pageSeconds))
         d.append(contentsOf: [UInt8(list.count), 128])
         d.field(iata, 4)
-        d.field(name, 24)
+        d.field(translate ? Chinese.airports[iata].map { "\($0) \(iata)" } ?? name : name, 24, chinese: translate)
         d.le(UInt16(min(65535, max(600, config.refreshSeconds * 3))))
         d.le(config.screenSeconds == 0 ? UInt16.max : UInt16(config.screenSeconds))
         d.le(local(fetched))
@@ -60,7 +62,7 @@ public struct Schedule {
             d.le(f.estimated.map(local) ?? 0)
             d.append(contentsOf: [f.status.rawValue, 0])
             d.field(f.number, 8); d.field(f.place, 4); d.field(f.gate, 5); d.field(f.terminal, 4)
-            d.field(f.desk, 8); d.field(f.city, 24); d.field(f.airline, 24); d.field("", 24); d.field(f.footnote, 16)
+            d.field(f.desk, 8); d.field(f.city, 24, chinese: translate); d.field(f.airline, 24, chinese: translate); d.field("", 24); d.field(f.footnote, 16, chinese: translate)
             d.append(0)
         }
         return d
@@ -74,8 +76,18 @@ public struct Schedule {
 
 extension Data {
     mutating func le<T: FixedWidthInteger>(_ v: T) { Swift.withUnsafeBytes(of: v.littleEndian) { append(contentsOf: $0) } }
-    /// Printable ASCII only, cut at a word when it is too long, NUL padded.
-    mutating func field(_ text: String, _ size: Int) {
+    /// Printable ASCII only, cut at a word when it is too long, NUL padded. With `chinese`
+    /// a text stays as it is when the badge has all its characters, three bytes each.
+    mutating func field(_ text: String, _ size: Int, chinese: Bool = false) {
+        if chinese, text.contains(where: badgeFont.contains), text.allSatisfy({ badgeFont.contains($0) || (" "..."~").contains($0) }) {
+            var bytes = [UInt8]()
+            for c in text {
+                guard bytes.count + c.utf8.count <= size else { break }
+                bytes += Array(c.utf8)
+            }
+            append(contentsOf: bytes + [UInt8](repeating: 0, count: size - bytes.count))
+            return
+        }
         let latin = text.applyingTransform(.toLatin, reverse: false)?.applyingTransform(.stripDiacritics, reverse: false) ?? text
         var s = latin.unicodeScalars.filter { (32...126).contains($0.value) }.map { Character($0) }
         if s.count > size {

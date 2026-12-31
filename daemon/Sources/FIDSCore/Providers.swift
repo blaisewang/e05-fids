@@ -20,7 +20,7 @@ public func makeProvider(_ config: Config) throws -> Provider {
     }
 }
 
-let userAgent = "e05-fids/1.0.0"
+let userAgent = "e05-fids/1.2.0"
 
 func download(_ address: String) async throws -> Data {
     var request = URLRequest(url: URL(string: address)!, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 25)
@@ -186,7 +186,7 @@ public final class Taoyuan: Provider {
     }
 }
 
-/// Any other airport: run a program that prints JSON. See README for the format.
+/// Any other airport: run a program that prints JSON. See docs/configuration.md for the format.
 public struct CommandProvider: Provider {
     struct Output: Decodable {
         struct Item: Decodable {

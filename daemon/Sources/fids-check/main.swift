@@ -10,7 +10,7 @@ func feed(_ d: Data) -> [(command: UInt8, body: Data)] {
     let n = [UInt8](d).withUnsafeBufferPointer { sim_feed($0.baseAddress, UInt32($0.count), &out, 1024) }
     return p.feed(Data(out.prefix(Int(n))))
 }
-func reset() { sim_reset(); equal([UInt8](feed(Wire.frame(Wire.Command.hello))[0].body), [2, 30, 1]) }
+func reset() { sim_reset(); equal([UInt8](feed(Wire.frame(Wire.Command.hello))[0].body), [2, 30, 3]) }
 /// Uploads through the firmware's receiver the way Link does. Returns the commit code.
 func deliver(_ payload: Data, packet: Int = 244, damage: Bool = false) -> UInt8 {
     var last: (command: UInt8, body: Data)?
@@ -110,7 +110,7 @@ let beijing = try AeroDataBox.parse(Data(pek.utf8), airport: "PEK", now: noon), 
 equal(b.map(\.number), ["CA1857", "MU5110", "MU5118", "CA1517", "HU7237", "ET605", "CA1", "CA2"])
 equal(b.map(\.status), [.departed, .gateClosed, .scheduled, .delayed, .estimated, .cancelled, .scheduled, .boarding])
 equal(b.map(\.footnote).prefix(3), ["ZH1857", "HO5325", "DATA AERODATABOX"])
-equal(b[0].place, "---"); equal(b[0].city, "Jiaxing Nanhu"); equal(b[1].desk, "EG"); equal(b[1].terminal, "T3"); equal(b[1].airline, "China Eastern")
+equal(b[0].place, "JNH"); equal(b[0].city, "Jiaxing"); equal(b[1].desk, "EG"); equal(b[1].terminal, "T3"); equal(b[1].airline, "China Eastern")
 equal(b[4].city, "Xi'an"); equal(b[4].airline, "Hainan Airlines"); equal(b[5].desk, "101"); equal(b[5].airline, "Ethiopian Airlines"); equal(b[5].estimated, nil)
 equal(beijing.zone.secondsFromGMT(), 28800); equal(AeroDataBox.offset("2026-12-30 11:25-03:30")?.secondsFromGMT(), -12600)
 equal(try AeroDataBox.parse(Data("{}".utf8), airport: "PEK", now: noon).flights.count, 0)
@@ -196,6 +196,31 @@ equal(payload[3], 0); c.screenKey = 2; c.touch.flipX = true; equal(schedule.payl
 let demo = try await Demo().fetch(now: now)
 reset(); equal(deliver(demo.payload(c, now: now)), 0); equal(sim_flights(), 10)
 reset(); equal(deliver(Schedule(iata: "HKG", name: "", zone: HongKong.zone, flights: [], fetched: now).payload(c, now: now)), 0); equal(sim_flights(), 0)
+// Chinese: the tables, what the badge can draw, and a board all the way through
+for (code, name) in Chinese.airports { expect(code.count == 3 && (1...5).contains(name.count) && name.allSatisfy(badgeFont.contains), "\(code) \(name)") }
+for (code, name) in Chinese.airlines { expect(code.count == 2 && (2...8).contains(name.count) && name.allSatisfy(badgeFont.contains), "\(code) \(name)") }
+expect(Chinese.airports.count > 600 && Chinese.airlines.count > 150, "names")
+equal(Int(sim_characters()), badgeFont.count); for c in badgeFont { expect(sim_has(c.unicodeScalars.first!.value) == 1, "\(c) is not in the firmware, run make_han.py") }
+for code in ["JNH", "NZH", "YTY"] { expect(Chinese.airports[code] != nil && AeroDataBox.codes.values.contains(code), code) }
+func chinese(_ s: String, _ n: Int) -> String { var d = Data(); d.field(s, n, chinese: true); equal(d.count, n); return String(decoding: d.prefix { $0 != 0 }, as: UTF8.self) }
+equal(chinese("北京首都 PEK", 24), "北京首都 PEK"); equal(chinese("中国国际航空", 8), "中国"); equal(chinese("Zürich", 24), "Zurich"); equal(chinese("鑫淼", 24), "xin miao")
+equal(try JSONDecoder().decode(Config.self, from: Data(#"{"language":"zh-CN"}"#.utf8)).language, "zh"); equal(try JSONDecoder().decode(Config.self, from: Data(#"{"language":"fr"}"#.utf8)).language, "en")
+c.language = "zh"
+var mixed = beijing; mixed.flights[0].status = .scheduled; mixed.flights[1].status = .boarding; mixed.flights[1].place = "XXX"; mixed.flights[1].city = "Nowhere"; mixed.flights[2].footnote = "VIA TPE"
+reset(); equal(deliver(mixed.payload(c, now: noon.addingTimeInterval(-1800))), 0); equal(sim_flights(), 8)
+let shown = (0..<8).map { row($0) }
+equal(Array(shown[0].prefix(4)), ["CA1857", "JNH", "嘉兴", "中国国际航空"]); equal(Array(shown[1].prefix(4)), ["MU5110", "XXX", "Nowhere", "中国东方航空"])
+expect(shown.contains { $0[0] == "MU5118" && $0[2] == "上海虹桥" && $0[7] == "经停 TPE" }, "via"); expect(shown.contains { $0[2] == "亚的斯" && $0[3] == "埃塞俄比亚航空" }, "ADD")
+equal(mixed.payload(c, now: noon)[3], 0x40); equal(mixed.payload(c, now: noon, chinese: false)[3], 0)            // firmware without the characters gets English
+equal(deliver(mixed.payload(c, now: noon, chinese: false)), 0); equal(row(1)[2].allSatisfy(\.isASCII), true)
+var frames = [[UInt16]]()
+for language in ["en", "zh"] { c.language = language; equal(deliver(mixed.payload(c, now: noon)), 0); for r in [-1, 0] { var px = [UInt16](repeating: 0, count: 360 * 360); sim_render(Int32(r), &px); frames.append(px) } }
+expect(frames[0] != frames[2] && frames[1] != frames[3], "the two languages look the same"); c.language = "en"
+let settingsFile = box.appendingPathComponent("config.json")
+try Data(#"{"airport":"SHA","mine":[1,2],"volume":20}"#.utf8).write(to: settingsFile); try Config.set("language", to: "zh", in: settingsFile)
+let changed = try Config.load(settingsFile); equal(changed.language, "zh"); equal(changed.airport, "SHA"); equal(changed.volume, 20); equal(try String(contentsOf: settingsFile, encoding: .utf8), "{\n  \"language\": \"zh\",\"airport\":\"SHA\",\"mine\":[1,2],\"volume\":20}")
+try Config.set("language", to: "en", in: settingsFile); equal(try Config.load(settingsFile).language, "en"); equal(try Config.load(settingsFile).airport, "SHA")
+try Data("{}".utf8).write(to: settingsFile); try Config.set("language", to: "zh", in: settingsFile); equal(try Config.load(settingsFile).language, "zh")
 // Battery readings
 equal(Power(diagnostics: Data(count: 24)), nil)
 var reading = Data(count: 40)
@@ -214,4 +239,4 @@ gate.started(); equal(gate.open, false); equal(gate.held, false); gate.expired()
 gate.seen(lit: false); equal(gate.open, false); equal(gate.held, true)         // dark: wait
 gate.woken(); equal(gate.open, true); gate.started(); gate.seen(lit: false); equal(gate.held, false)
 gate.expired(); gate.connected(); equal(gate.open, false); equal(gate.held, false)              // a new connection has to answer first
-print("PASS: download pacing, battery readings, text fields, HKG, TPE and AeroDataBox parsing, key rotation and quota fallback, command provider, config, Swift to firmware interop at 5 packet sizes, damaged upload")
+print("PASS: download pacing, battery readings, Chinese names and characters, text fields, HKG, TPE and AeroDataBox parsing, key rotation and quota fallback, command provider, config, Swift to firmware interop at 5 packet sizes, damaged upload")

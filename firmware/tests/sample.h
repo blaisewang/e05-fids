@@ -29,3 +29,14 @@ static void sample_board(Board *b, int count)
         strcpy(f->city, sample[k].c); strcpy(f->airline, sample[k].a); strcpy(f->share, sample[k].sh);
     }
 }
+/* The same board as the daemon sends it in Chinese. */
+static void sample_chinese(Board *b, int count)
+{
+    static const char *const words[SAMPLES][2] = {{"上海虹桥","中国国际航空"},{"海口","海南航空"},{"伦敦","中国国际航空"},{"新加坡","新加坡航空"},
+        {"法兰克福","汉莎航空"},{"上海虹桥","中国国际航空"},{"旧金山","美国联合航空"},{"东京成田","全日空"},{"上海虹桥","海南航空"},{"香港","国泰航空"},
+        {"成都双流","中国国际航空"},{"迪拜","阿联酋航空"},{"伊斯坦布尔","土耳其航空"}};
+    sample_board(b, count);
+    b->flags |= BOARD_CHINESE;
+    strcpy(b->airport, "北京首都 PEK");
+    for (int i = 0; i < count; i++) { strcpy(b->flights[i].city, words[i % SAMPLES][0]); strcpy(b->flights[i].airline, words[i % SAMPLES][1]); }
+}

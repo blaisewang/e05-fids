@@ -1,6 +1,7 @@
 /* Split-flap departure board. Pure C, no SDK or LVGL dependency, so the host
  * tests render exactly what the badge shows. All calls come from one task. */
 #include "ui.h"
+#include "han.h"
 #include <string.h>
 
 typedef struct { uint16_t offset; uint8_t width; } LabelGlyph;
@@ -30,23 +31,33 @@ enum { MENU_MS = 8000, FAREWELL_MS = 1800, PILL_LEFT = 80, PILL_W = 200, PILL_H 
 enum { DOUBLE_MS = 450, NOTICE_MS = 2500, HOLDING_MS = 10000, STAY_PERCENT = 10 };
 enum { DEPART_GRACE = 600, DETAIL_IDLE_MS = 30000, BROWSE_MS = 30000 };
 
-enum { SIZE_S, SIZE_M, SIZE_L, SIZE_X };
-static const struct { uint8_t w, h; const uint8_t *glyphs; const char *drum; uint8_t n; } faces[] = {
-    {16, 28, glyph_S[0], drum, DRUM_SIZE}, {22, 36, glyph_M[0], drum, DRUM_SIZE},
-    {26, 44, glyph_L[0], drum, DRUM_SIZE}, {42, 62, glyph_X[0], digit_drum, DIGIT_SIZE},
+/* The first four carry Latin letters. The ones from HAN_S on carry Chinese characters of `han` px,
+ * and the Latin letters of the face with the same height for a name that has no Chinese form. */
+enum { SIZE_S, SIZE_M, SIZE_L, SIZE_X, HAN_S, HAN_NARROW, HAN_M, HAN_L };
+static const struct { uint8_t w, h; const uint8_t *glyphs; const char *drum; uint8_t n, han, latin; } faces[] = {
+    {16, 28, glyph_S[0], drum, DRUM_SIZE, 0, 0}, {22, 36, glyph_M[0], drum, DRUM_SIZE, 0, 0},
+    {26, 44, glyph_L[0], drum, DRUM_SIZE, 0, 0}, {42, 62, glyph_X[0], digit_drum, DIGIT_SIZE, 0, 0},
+    {27, 28, 0, drum, DRUM_SIZE, 24, SIZE_S}, {22, 28, 0, drum, DRUM_SIZE, 20, SIZE_S},
+    {36, 36, 0, drum, DRUM_SIZE, 30, SIZE_M}, {44, 44, 0, drum, DRUM_SIZE, 38, SIZE_L},
 };
+static int drum_size(int size) { return faces[size].n + (faces[size].han ? han_count() : 0); }
 
 /* A flap is a pure function of time: shown = from, then `steps` drum positions up to `to`. */
-typedef struct { uint8_t from, to, steps; uint16_t ink; uint32_t start; } Flap;
+typedef struct { uint16_t from, to; uint8_t steps; uint16_t ink; uint32_t start; } Flap;
 
-enum { D_NUMBER = 7, D_CITY = 11, D_CITY_LONG = 13, D_TIME = 4, D_GATE = 4, D_TERM = 3, D_DESK = 3, D_STATUS = 12, D_WORD = 9 };
+enum { D_NUMBER = 7, D_CITY = 11, D_CITY_LONG = 13, D_TIME = 4, D_GATE = 4, D_TERM = 3, D_DESK = 3, D_STATUS = 12, D_WORD = 9,
+       D_CITY_HAN = 6, D_STATUS_HAN = 4, D_WORD_HAN = 4 };
+/* What the leaves of a list row carry: a Latin line, or the time and the number in Latin and then a
+ * Chinese name on four leaves or five narrow ones, or one Chinese sentence. */
+enum { ROW_LATIN, ROW_WORDS, ROW_CITY = 4, ROW_CITY_LONG = 5 };
+enum { CITY_AT = 10, WORDS = 6 };
 enum { B_NUMBER, B_CITY, B_GATE, B_TERM, B_DESK, B_STATUS, BANKS };
 static struct {
     Board board;
     uint32_t now, base_ms, page_ms, touch_ms, input_ms, seed;
     uint8_t mode, connected, has_board, page, pages, visible, refresh, full;
     uint8_t order[BOARD_FLIGHTS], row_flight[ROWS];
-    uint8_t touching, lamp, long_city, cells[BANKS];
+    uint8_t touching, lamp, city_size, word_size, cells[BANKS], layout[ROWS];
     uint8_t percent, power, holding, splash, swallow, dark;
     uint8_t stay, clicked, was_lit, notice, light, woke;   /* screen stays on, one press waiting for a second, brightness step, this hold lit the screen */
     uint8_t volume, set_light, set_volume;      /* percent, and what the sender asked for last */
@@ -105,10 +116,25 @@ static int hidden(int x, int y, int w, int h)
     return x >= dst.r || y >= dst.b || x + w <= dst.l || y + h <= dst.t;
 }
 
+/* The next character of an ASCII or UTF-8 text, 0 at its end. */
+static unsigned letter(const char **s)
+{
+    const uint8_t *p = (const uint8_t *)*s;
+    if (!p[0]) return 0;
+    if (p[0] < 128 || !p[1] || !p[2]) { *s += 1; return p[0] & 127; }
+    *s += 3;
+    return (p[0] & 15u) << 12 | (p[1] & 63u) << 6 | (p[2] & 63u);
+}
+static int letters(const char *s) { int n = 0; while (letter(&s)) n++; return n; }
+static int chinese(const char *s) { return (uint8_t)*s >= 128; }
+
+/* Small print in two sizes. Chinese characters stand on the middle line of the capitals. */
+enum { SMALL_HAN = 16, BIG_HAN = 20 };
 static int text_width(const char *s, int big, int spacing)
 {
     int w = 0;
-    for (; *s; s++) w += (big ? label_B_index : label_T_index)[*s - 32].width + spacing;
+    unsigned c;
+    while ((c = letter(&s))) w += (c < 128 ? (big ? label_B_index : label_T_index)[c - 32].width : big ? BIG_HAN : SMALL_HAN) + spacing;
     return w ? w - spacing : 0;
 }
 
@@ -116,10 +142,22 @@ static void text(int x, int y, const char *s, int big, int spacing, uint16_t c)
 {
     const LabelGlyph *index = big ? label_B_index : label_T_index;
     const uint8_t *bits = big ? label_B : label_T;
-    int h = big ? LABEL_B_H : LABEL_T_H, i, j;
+    int h = big ? LABEL_B_H : LABEL_T_H, px = big ? BIG_HAN : SMALL_HAN, i, j;
+    unsigned code;
     if (hidden(x, y, text_width(s, big, spacing) + 1, h)) return;
-    for (; *s; s++) {
-        LabelGlyph g = index[*s - 32];
+    while ((code = letter(&s))) {
+        LabelGlyph g;
+        if (code >= 128) {
+            int top = y + (big ? 3 : 1), number = han_find(code);
+            const uint8_t *han = number && !hidden(x, top, px, px) ? han_glyph(number, px) : 0;
+            for (j = 0; han && j < px; j++) for (i = 0; i < px; i++) {
+                unsigned n = (unsigned)(j * px + i), v = n & 1 ? han[n / 2] & 15 : han[n / 2] >> 4;
+                if (v) plot(x + i, top + j, c, v * 32 / 15);
+            }
+            x += px + spacing;
+            continue;
+        }
+        g = index[code - 32];
         if (!hidden(x, y, g.width, h))
             for (j = 0; j < h; j++) for (i = 0; i < g.width; i++) {
                 unsigned n = (unsigned)(j * g.width + i), v = bits[g.offset + n / 2];
@@ -271,12 +309,16 @@ static unsigned roll(unsigned n)
     return (ui.seed >> 16) % n;
 }
 
-static uint8_t position(int size, char c)
+static uint16_t position(int size, unsigned c)
 {
     const char *d = faces[size].drum, *at;
+    if (c >= 128) {
+        int number = faces[size].han ? han_find(c) : 0;
+        return (uint16_t)(number ? faces[size].n + number - 1 : 0);
+    }
     if (c >= 'a' && c <= 'z') c -= 32;
-    at = c ? strchr(d, c) : d;
-    return (uint8_t)(at ? at - d : 0);
+    at = c ? strchr(d, (int)c) : d;
+    return (uint16_t)(at ? at - d : 0);
 }
 
 static int flap_state(const Flap *f, uint32_t now, int n, int *old, int *next)
@@ -308,15 +350,14 @@ static int landed(const Flap *line, int count, uint32_t from, uint32_t to, int *
 static uint32_t set_line(Flap *line, int size, int count, const char *s, uint16_t ink, uint32_t start)
 {
     uint32_t settled = ui.now;
-    int i, n = faces[size].n;
+    int i, n = drum_size(size);
     for (i = 0; i < count; i++) {
         Flap *f = &line[i];
-        uint8_t to = position(size, *s);
-        if (*s) s++;
+        uint16_t to = position(size, letter(&s));
         if (to != f->to) {
             int old, next, away;
             flap_state(f, ui.now, n, &old, &next);
-            f->from = (uint8_t)next;
+            f->from = (uint16_t)next;
             f->to = to;
             away = (to - next + n) % n;
             f->steps = (uint8_t)(away < 3 ? (away ? away : 1) : 3 + roll(away > 6 ? 4 : away - 2));
@@ -334,11 +375,20 @@ static inline unsigned glyph_at(const uint8_t *g, int w, int x, int y)
     return n & 1 ? v & 15 : v >> 4;
 }
 
-/* One pixel row of a flap face, sampled from source row sy and darkened to `light`/32. */
-static void flap_row(int x, int y, int size, int glyph, int sy, unsigned light, uint16_t ink)
+/* The picture on a leaf and where it sits there. */
+typedef struct { const uint8_t *bits; int x, y, w, h; } Print;
+static Print print_of(int size, int glyph)
 {
-    int w = faces[size].w, h = faces[size].h, i, half = h / 2;
-    const uint8_t *g = faces[size].glyphs + glyph * ((w * h + 1) / 2);
+    int w = faces[size].w, h = faces[size].h, px = faces[size].han, n = faces[size].n;
+    if (px && glyph >= n) return (Print){han_glyph(glyph - n + 1, px), (w - 1 - px) / 2, (h - px) / 2, px, px};
+    if (px) { size = faces[size].latin; return (Print){print_of(size, glyph).bits, (w - faces[size].w) / 2, 0, faces[size].w, h}; }
+    return (Print){faces[size].glyphs + glyph * ((w * h + 1) / 2), 0, 0, w, h};
+}
+
+/* One pixel row of a flap face, sampled from source row sy and darkened to `light`/32. */
+static void flap_row(int x, int y, int size, const Print *g, int sy, unsigned light, uint16_t ink)
+{
+    int w = faces[size].w, h = faces[size].h, i, half = h / 2, printed = sy >= g->y && sy < g->y + g->h;
     unsigned tone = sy < half ? 44 - (unsigned)sy * 10 / half : 32 - (unsigned)(sy - half) * 8 / half;
     uint16_t face = shade(RGB(tone, tone, tone + 1), light), hi = shade(ink, light);
     uint16_t *p;
@@ -348,16 +398,19 @@ static void flap_row(int x, int y, int size, int glyph, int sy, unsigned light, 
         unsigned v;
         if (x + i < dst.l || x + i >= dst.r) continue;
         if ((sy == 0 || sy == h - 1) && (i == 0 || i == w - 2)) continue; /* rounded corners */
-        v = glyph_at(g, w, i, sy);
+        v = printed && i >= g->x && i < g->x + g->w ? glyph_at(g->bits, g->w, i - g->x, sy - g->y) : 0;
         p[x + i] = v ? mix(face, hi, v * 32 / 15) : face;
     }
 }
 
 static void draw_flap(const Flap *f, int x, int y, int size)
 {
-    int w = faces[size].w, h = faces[size].h, half = h / 2, old, next, phase, i;
+    int w = faces[size].w, h = faces[size].h, half = h / 2, from, to, phase, i;
+    Print past, coming, *old = &past, *next = &coming;
     if (hidden(x, y, w, h)) return;
-    phase = flap_state(f, ui.now, faces[size].n, &old, &next);
+    phase = flap_state(f, ui.now, drum_size(size), &from, &to);
+    coming = print_of(size, to);
+    if (phase) { past = print_of(size, from); coming = print_of(size, to); }     /* the first one may have made room for the second */
     if (!phase) {
         for (i = 0; i < h; i++) flap_row(x, y + i, size, next, i, 32, f->ink);
     } else {
@@ -389,6 +442,10 @@ static void draw_bank(const Flap *line, int centre, int y, int size, int count)
 }
 
 /* ---- content ---- */
+/* The board that is shown decides on the language. Before the first one it is English. */
+static int in_chinese(void) { return ui.board.flags & BOARD_CHINESE; }
+static const char *say(const char *english, const char *words) { return in_chinese() ? words : english; }
+
 static uint32_t local_now(void)
 {
     return ui.board.local + (ui.now - ui.base_ms) / 1000;
@@ -416,6 +473,8 @@ static uint16_t status_ink(uint8_t s)
 static const char *const status_words[ST_COUNT] = {
     "ON TIME", "", "BOARDS SOON", "BOARDING", "FINAL CALL", "GATE CLOSED",
     "DEPARTED", "DELAYED", "CANCELLED"};
+static const char *const status_chinese[ST_COUNT] = {
+    "准点", "预计", "即将登机", "正在登机", "催促登机", "登机结束", "已起飞", "延误", "取消"};
 
 static int blinking(uint8_t s) { return s == ST_BOARDING || s == ST_FINAL_CALL; }
 
@@ -452,6 +511,26 @@ static void compose_row(char out[COLS + 1], const Flight *f)
     memcpy(out + 13, f->gate, strlen(f->gate) > 3 ? 3 : strlen(f->gate));
 }
 
+/* Leaves that change what they carry start blank. */
+static void set_layout(int row, uint8_t layout)
+{
+    int keep = ui.layout[row] == ROW_WORDS || layout == ROW_WORDS ? 0 : CITY_AT;
+    if (ui.layout[row] == layout) return;
+    ui.layout[row] = layout;
+    memset(ui.list[row] + keep, 0, sizeof(Flap) * (unsigned)(COLS - keep));
+}
+
+/* The first ten characters of a line, and a city. One without a Chinese name stands there as its code. */
+static uint32_t set_chinese_row(int row, const char *line, const Flight *f, uint16_t ink, uint32_t start)
+{
+    const char *name = !f ? "" : chinese(f->city) ? f->city : f->dest;
+    uint8_t layout = chinese(name) && letters(name) > ROW_CITY ? ROW_CITY_LONG : ROW_CITY;
+    uint32_t a = set_line(ui.list[row], SIZE_S, CITY_AT, line, ink, start), b;
+    set_layout(row, layout);
+    b = set_line(ui.list[row] + CITY_AT, layout == ROW_CITY ? HAN_S : HAN_NARROW, layout, name, ink, start + CITY_AT * 22);
+    return (int32_t)(b - a) > 0 ? b : a;
+}
+
 static void show_list(uint32_t cascade)
 {
     char line[COLS + 1];
@@ -459,20 +538,30 @@ static void show_list(uint32_t cascade)
     for (r = 0; r < ROWS; r++) {
         unsigned slot = ui.page * ROWS + (unsigned)r;
         uint16_t ink = INK;
-        uint32_t settled;
+        uint32_t settled, start = ui.now + (uint32_t)r * cascade;
         if (slot < ui.visible) {
             const Flight *f = &ui.board.flights[ui.order[slot]];
             ui.row_flight[r] = ui.order[slot];
             compose_row(line, f);
             if (f->status == ST_DEPARTED || f->status == ST_GATE_CLOSED) ink = DIM;
-            settled = set_line(ui.list[r], SIZE_S, COLS, line, ink, ui.now + (uint32_t)r * cascade);
+            if (in_chinese()) settled = set_chinese_row(r, line, f, ink, start);
+            else {
+                set_layout(r, ROW_LATIN);
+                settled = set_line(ui.list[r], SIZE_S, COLS, line, ink, start);
+            }
             if (f->status == ST_CANCELLED) for (int i = 0; i < 4; i++) ui.list[r][i].ink = RED;
             else if (f->est && f->est / 60 != f->sched / 60 && ink != DIM)
                 for (int i = 0; i < 4; i++) ui.list[r][i].ink = AMBER;
         } else {
             ui.row_flight[r] = 0xff;
-            settled = set_line(ui.list[r], SIZE_S, COLS, !ui.visible && r == 2 ? " NO DEPARTURES" : "",
-                               INK, ui.now + (uint32_t)r * cascade);
+            if (in_chinese() && ui.visible) settled = set_chinese_row(r, "", 0, INK, start);
+            else if (in_chinese() && r == 2) {
+                set_layout(r, ROW_WORDS);
+                settled = set_line(ui.list[r], HAN_S, WORDS, " 暂无航班", INK, start);
+            } else {
+                set_layout(r, ROW_LATIN);
+                settled = set_line(ui.list[r], SIZE_S, COLS, !ui.visible && r == 2 ? " NO DEPARTURES" : "", INK, start);
+            }
         }
         if ((int32_t)(settled - ui.busy_list) > 0) ui.busy_list = settled;
     }
@@ -491,12 +580,14 @@ static const Flight *chosen(void) { return &ui.board.flights[ui.selected_index];
  * leaves the same number of blanks on both sides. */
 static uint32_t set_bank(int bank, Flap *flaps, int size, int most, const char *in, uint16_t ink, uint32_t start)
 {
-    char line[D_CITY_LONG + 1];
-    int n = (int)strlen(in), cells;
-    if (n > most) {         /* prefer cutting at a word */
+    char line[3 * D_CITY_LONG + 1];
+    int n = letters(in), bytes, cells;
+    if (n > most && chinese(in)) n = most;
+    else if (n > most) {    /* prefer cutting at a word */
         for (n = most; n > most / 2 && in[n] != ' '; n--) {}
         if (in[n] != ' ') n = most;
     }
+    bytes = chinese(in) ? 3 * n : n;
     cells = most - ((most - n) & 1);
     if (ui.cells[bank] != cells) {
         ui.cells[bank] = (uint8_t)cells;
@@ -504,8 +595,8 @@ static uint32_t set_bank(int bank, Flap *flaps, int size, int most, const char *
         memset(flaps, 0, sizeof(Flap) * (unsigned)most);
     }
     memset(line, ' ', sizeof(line));
-    memcpy(line + (cells - n) / 2, in, (unsigned)n);
-    line[cells] = 0;
+    memcpy(line + (cells - n) / 2, in, (unsigned)bytes);
+    line[cells - n + bytes] = 0;
     return set_line(flaps, size, cells, line, ink, start);
 }
 
@@ -514,24 +605,26 @@ static void show_detail(void)
     const Flight *f = chosen();
     uint16_t ink = status_ink(f->status);
     char t[5], est[10] = "EST ";
-    const char *word = status_words[f->status];
+    const char *word = (in_chinese() ? status_chinese : status_words)[f->status];
+    uint8_t size = chinese(f->city) ? HAN_L : strlen(f->city) > D_CITY ? SIZE_M : SIZE_L;
     clock_text(t, due(f));
     if (!*word) {
         memcpy(est + 4, t, 2); est[6] = ':'; memcpy(est + 7, t + 2, 3);
         word = est;
     }
     ui.busy_detail[0] = set_bank(B_NUMBER, ui.number, SIZE_M, D_NUMBER, f->number, INK, ui.now);
-    if (ui.long_city != (strlen(f->city) > D_CITY)) {
-        ui.long_city = !ui.long_city;   /* another bank of smaller leaves */
+    if (ui.city_size != size) {         /* another bank of leaves */
+        ui.city_size = size;
         ui.cells[B_CITY] = 0;
     }
-    ui.busy_detail[1] = set_bank(B_CITY, ui.city, ui.long_city ? SIZE_M : SIZE_L, ui.long_city ? D_CITY_LONG : D_CITY,
+    ui.busy_detail[1] = set_bank(B_CITY, ui.city, size, size == HAN_L ? (letters(f->city) <= 4 ? 4 : D_CITY_HAN) : size == SIZE_M ? D_CITY_LONG : D_CITY,
                                  f->city[0] ? f->city : f->dest, INK, ui.now + 80);
     ui.busy_detail[2] = set_line(ui.time, SIZE_X, D_TIME, t, f->est && f->est / 60 != f->sched / 60 ? AMBER : INK, ui.now + 160);
     ui.busy_detail[3] = set_bank(B_GATE, ui.gate, SIZE_M, D_GATE, f->gate[0] ? f->gate : "-", AMBER, ui.now + 240) + 200;
     set_bank(B_TERM, ui.term, SIZE_M, D_TERM, f->term[0] ? f->term : "-", INK, ui.now + 240);
     set_bank(B_DESK, ui.desk, SIZE_M, D_DESK, f->desk[0] ? f->desk : "-", INK, ui.now + 240);
-    ui.busy_detail[4] = set_bank(B_STATUS, ui.status, SIZE_S, D_STATUS, word, ink, ui.now + 320);
+    ui.busy_detail[4] = in_chinese() ? set_bank(B_STATUS, ui.status, HAN_S, D_STATUS_HAN, word, ink, ui.now + 320)
+                                     : set_bank(B_STATUS, ui.status, SIZE_S, D_STATUS, word, ink, ui.now + 320);
 }
 
 static void show(uint32_t cascade)
@@ -636,10 +729,18 @@ static void turn_volume(int step)
 
 /* Holding the upper button on past the brightest step asks whether to switch off. The brightness
  * goes back to what it was, and the rest of that hold, or a finger already there, answers nothing. */
+static int word_cells(void) { return ui.word_size == HAN_M ? D_WORD_HAN : D_WORD; }
+static void set_word(const char *english, const char *words, uint16_t ink)
+{
+    uint8_t size = in_chinese() ? HAN_M : SIZE_M;
+    if (ui.word_size != size) memset(ui.word, 0, sizeof(ui.word));
+    ui.word_size = size;
+    ui.busy_word = set_line(ui.word, size, word_cells(), say(english, words), ink, ui.now);
+}
 static void open_menu(void)
 {
     memset(ui.word, 0, sizeof(ui.word));
-    ui.busy_word = set_line(ui.word, SIZE_M, D_WORD, "POWER OFF", AMBER, ui.now);
+    set_word("POWER OFF", " 关机 ", AMBER);
     ui.light = ui.light_before;
     ui.swallow = ui.touching;
     ui.touching = ui.splash = ui.notice = ui.clicked = 0;
@@ -659,7 +760,7 @@ static void switch_off(void)
     ui.full = 1;
     if (ui.power) return;               /* USB would start it again at once, the screen says so */
     ui.menu = MENU_LEAVES;
-    ui.busy_word = set_line(ui.word, SIZE_M, D_WORD, " GOODBYE ", INK, ui.now);
+    set_word(" GOODBYE ", " 再见 ", INK);
     ui.rattle = 1;
 }
 
@@ -707,9 +808,13 @@ void ui_power(int percent, int state, int holding)
 
 void ui_board(const Board *board, uint32_t now)
 {
-    int i, first = !ui.has_board;
+    int i, first = !ui.has_board, translated = (ui.board.flags ^ board->flags) & BOARD_CHINESE;
     ui.now = now;
     ui.board = *board;
+    if (translated) {                   /* the leaves carry other characters now */
+        memset(ui.cells, 0, sizeof(ui.cells));
+        if (ui.menu == MENU_ASKS) close_menu();
+    }
     ui.base_ms = now;
     ui.minute = local_now() / 60;
     if (first) {
@@ -994,7 +1099,7 @@ int ui_tick(uint32_t now, UiRect d[UI_DIRTY_MAX])
                     d[n++] = (UiRect){ROW_LEFT + 294, (int16_t)(ROW_TOP + r * ROW_PITCH), 14, 28};
         }
     } else {
-        static const UiRect banks[5] = {{102, 44, 156, 36}, {36, 100, 290, 44}, {84, 152, 192, 62}, {50, 238, 260, 36}, {82, 284, 196, 28}};
+        static const UiRect banks[5] = {{102, 44, 156, 36}, {36, 100, 290, 46}, {84, 152, 192, 62}, {50, 238, 260, 36}, {82, 284, 196, 28}};
         for (i = 0; i < 5; i++) if ((int32_t)(ui.busy_detail[i] - before) > 0) d[n++] = banks[i];
     }
     return n;
@@ -1022,6 +1127,13 @@ static void paint_notice(void)
     }
     percent_text(b + 11, brightness[ui.light]);
     strcat(b, "%");
+    if (in_chinese()) {                 /* the numbers are the same, the words around them are not */
+        char z[24] = "亮度 ";
+        if (ui.notice == NOTICE_BRIGHTNESS) strcat(z, b + 11);
+        else { t[n] = 0; strcpy(z, t + 17); strcat(z, " 秒后熄屏"); }
+        centred(180, 318, ui.notice == NOTICE_BRIGHTNESS || s ? z : "屏幕常亮", 0, 1, AMBER);
+        return;
+    }
     centred(180, 318, ui.notice == NOTICE_BRIGHTNESS ? b : s ? t : "SCREEN STAYS ON", 0, 1, AMBER);
 }
 
@@ -1069,8 +1181,8 @@ static void paint_volume(void)
     gauge(720, 720, 456, 520, 19, ui.volume, c, shade(AMBER, 7));
     loudspeaker(!ui.volume ? 187 : ui.volume <= 50 ? 183 : 180, 58, 30, !ui.volume ? 0 : ui.volume <= 50 ? 1 : 2, c);
     paint_digits(ui.volume);
-    centred(180, 224, ui.volume ? "VOLUME" : "MUTED", 1, 3, INK);
-    centred(180, 250, "SLIDE UP OR DOWN", 0, 1, DIM);
+    centred(180, 224, ui.volume ? say("VOLUME", "音量") : say("MUTED", "静音"), 1, 3, INK);
+    centred(180, 250, say("SLIDE UP OR DOWN", "上下滑动调节"), 0, 1, DIM);
 }
 
 /* The two choices stand where the two buttons are: the upper one and the lower one. */
@@ -1087,13 +1199,13 @@ static void paint_menu(void)
     uint16_t c = ui.menu == MENU_ASKS ? AMBER : DIM;
     arc(720, 240, 58, 72, 40, 320, c);
     fill(178, 40, 4, 20, c);
-    draw_line(ui.word, WORD_LEFT, WORD_TOP, SIZE_M, D_WORD);
+    draw_bank(ui.word, 180, WORD_TOP, ui.word_size, word_cells());
     if (ui.menu != MENU_ASKS) return;
     if (ui.power) {
-        centred(180, 164, "UNPLUG USB FIRST", 1, 1, INK);
-        centred(180, 192, "IT STAYS ON WHILE CHARGING", 0, 1, DIM);
-    } else paint_pill(PILL_OFF, "SWITCH OFF", "UPPER BUTTON", RGB(168, 40, 34));
-    paint_pill(PILL_BACK, "CANCEL", "LOWER BUTTON", RGB(48, 48, 52));
+        centred(180, 164, say("UNPLUG USB FIRST", "请先拔掉 USB"), 1, 1, INK);
+        centred(180, 192, say("IT STAYS ON WHILE CHARGING", "充电时不能关机"), 0, 1, DIM);
+    } else paint_pill(PILL_OFF, say("SWITCH OFF", "关机"), say("UPPER BUTTON", "上键"), RGB(168, 40, 34));
+    paint_pill(PILL_BACK, say("CANCEL", "取消"), say("LOWER BUTTON", "下键"), RGB(48, 48, 52));
 }
 
 static void paint_charge(void)
@@ -1108,32 +1220,38 @@ static void paint_charge(void)
     gauge(720, 720, 456, 520, 13, shown, c, shade(c, 7));
     if (ui.power) bolt(180, 58, 34, shade(c, ui.holding ? 14 + (unsigned)(wave < 1024 ? wave : 2047 - wave) * 18 / 1023 : 32));
     paint_digits(ui.percent);
-    if (ui.holding) centred(180, 118, "LOW BATTERY", 1, 2, AMBER);
-    centred(180, 224, ui.power == 2 ? "CHARGED" : ui.power ? "CHARGING" : "PLUG IN", 1, 3, INK);
-    if (ui.holding) centred(180, 250, "STARTS BY ITSELF", 0, 1, DIM);
+    if (ui.holding) centred(180, 118, say("LOW BATTERY", "电量不足"), 1, 2, AMBER);
+    centred(180, 224, ui.power == 2 ? say("CHARGED", "已充满") : ui.power ? say("CHARGING", "正在充电") : say("PLUG IN", "请充电"), 1, 3, INK);
+    if (ui.holding) centred(180, 250, say("STARTS BY ITSELF", "稍后自动开机"), 0, 1, DIM);
 }
 
 static void paint_list(void)
 {
-    static const struct { int16_t x; const char *s; } heads[] = {{36, "TIME"}, {128, "FLIGHT"}, {208, "TO"}, {264, "GATE"}};    /* centres */
+    static const struct { int16_t x; const char *s; } heads[2][4] = {   /* centres */
+        {{36, "TIME"}, {128, "FLIGHT"}, {208, "TO"}, {264, "GATE"}}, {{36, "时间"}, {128, "航班"}, {237, "目的地"}, {0, ""}}};
     int r, i;
     char t[5], foot[40];
     if (dst.t < ROW_TOP) {
-        centred(180, 24, ui.mode == MODE_BOOT ? "FLIGHT INFORMATION" : "DEPARTURES", 1, 3, INK);
+        centred(180, 24, ui.mode == MODE_BOOT ? "FLIGHT INFORMATION" : say("DEPARTURES", "出发航班"), 1, 3, INK);
         centred(180, 50, ui.mode == MODE_BOOT ? ui.name : ui.board.airport, 0, 1, AMBER);
         if (ui.mode == MODE_LIST && ui.visible)
-            for (i = 0; i < 4; i++) centred(ROW_LEFT + heads[i].x, 74, heads[i].s, 0, 1, DIM);
+            for (i = 0; i < 4; i++) centred(ROW_LEFT + heads[!!in_chinese()][i].x, in_chinese() ? 72 : 74, heads[!!in_chinese()][i].s, 0, 1, DIM);
     }
     for (r = 0; r < ROWS; r++) {
         int y = ROW_TOP + r * ROW_PITCH;
         const Flap *f = ui.list[r];
         if (hidden(0, y, SIDE, 28)) continue;
+        if (ui.layout[r] == ROW_WORDS) { draw_bank(f, 180, y, HAN_S, WORDS); continue; }
         if (ui.mode == MODE_BOOT || !ui.visible) { draw_line(f, WIDE_LEFT, y, SIZE_S, WIDE); continue; }
         draw_line(f, ROW_LEFT, y, SIZE_S, 2);
         draw_line(f + 2, ROW_LEFT + 40, y, SIZE_S, 2);
         draw_line(f + 4, ROW_LEFT + 80, y, SIZE_S, 6);
-        draw_line(f + 10, ROW_LEFT + 184, y, SIZE_S, 3);
-        draw_line(f + 13, ROW_LEFT + 240, y, SIZE_S, 3);
+        if (ui.layout[r] != ROW_LATIN) {
+            draw_line(f + CITY_AT, ROW_LEFT + 184, y, ui.layout[r] == ROW_CITY ? HAN_S : HAN_NARROW, ui.layout[r]);
+        } else {
+            draw_line(f + 10, ROW_LEFT + 184, y, SIZE_S, 3);
+            draw_line(f + 13, ROW_LEFT + 240, y, SIZE_S, 3);
+        }
         if (ui.row_flight[r] != 0xff) {
             uint8_t s = ui.board.flights[ui.row_flight[r]].status;
             uint16_t c = s == ST_SCHEDULED ? FAINT : status_ink(s);
@@ -1147,8 +1265,8 @@ static void paint_list(void)
         draw_line(ui.clock + 2, 188, CLOCK_TOP, SIZE_M, 2);
         colon(181, CLOCK_TOP, 36, 8, AMBER);
         clock_text(t, ui.board.fetched);
-        memcpy(foot, old ? "STALE " : ui.board.flags & BOARD_DEMO ? "DEMO  " : "UPD   ", 6);
-        i = old ? 6 : ui.board.flags & BOARD_DEMO ? 5 : 4;
+        strcpy(foot, old ? say("STALE ", "数据过期 ") : ui.board.flags & BOARD_DEMO ? say("DEMO ", "演示 ") : say("UPD ", "更新 "));
+        i = (int)strlen(foot);
         foot[i++] = t[0]; foot[i++] = t[1]; foot[i++] = ':'; foot[i++] = t[2]; foot[i++] = t[3]; foot[i] = 0;
         i = 186 - text_width(foot, 0, 1) / 2;
         if (!ui.notice) {
@@ -1168,13 +1286,14 @@ static void paint_detail(void)
     int32_t left = (int32_t)(due(f) / 60) - (int32_t)(local_now() / 60);
     uint16_t ink = status_ink(f->status);
     char t[5], line[40];
+    int han = !!in_chinese();
     /* One full turn is an hour: the ring empties as the time approaches. */
     ring(f->status == ST_DEPARTED || left <= 0 ? 0 : left >= 60 ? 360 : left * 6, ink == INK ? AMBER : ink);
-    centred(180, 22, "DEPARTURE TO", 0, 2, DIM);
+    if (han) { strcpy(line, "目的地"); if (f->dest[0] > '-') { strcat(line, " "); strcat(line, f->dest); } }
+    centred(180, 22, han ? line : "DEPARTURE TO", 0, 2, DIM);
     draw_bank(ui.number, 180, 44, SIZE_M, ui.cells[B_NUMBER]);
-    centred(180, 81, f->airline, 0, 1, AMBER);
-    if (ui.long_city) draw_bank(ui.city, 180, 104, SIZE_M, ui.cells[B_CITY]);
-    else draw_bank(ui.city, 180, 100, SIZE_L, ui.cells[B_CITY]);
+    centred(180, 81 - han, f->airline, 0, 1, AMBER);
+    draw_bank(ui.city, 180, ui.city_size == SIZE_M ? 104 : ui.city_size == HAN_L ? 102 : 100, ui.city_size, ui.cells[B_CITY]);
     draw_line(ui.time, 88, 152, SIZE_X, 2);
     draw_line(ui.time + 2, 189, 152, SIZE_X, 2);
     colon(180, 152, 62, 13, ui.time[0].ink);
@@ -1190,15 +1309,15 @@ static void paint_detail(void)
         if (v >= 10) line[n++] = (char)('0' + v / 10 % 10);
         line[n++] = (char)('0' + v % 10); line[n] = 0;
         centred(180 - SIDE_NOTE, 163, line, 1, 0, INK);
-        centred(180 - SIDE_NOTE, 185, "MIN", 0, 1, DIM);
+        centred(180 - SIDE_NOTE, 185, say("MIN", "分钟"), 0, 1, DIM);
     }
-    centred(180 - COLUMN, 219, "GATE", 0, 1, DIM);
-    centred(180, 219, "TERMINAL", 0, 1, DIM);
-    centred(180 + COLUMN, 219, "CHECK-IN", 0, 1, DIM);
+    centred(180 - COLUMN, 219 - han, say("GATE", "登机口"), 0, 1, DIM);
+    centred(180, 219 - han, say("TERMINAL", "航站楼"), 0, 1, DIM);
+    centred(180 + COLUMN, 219 - han, say("CHECK-IN", "值机"), 0, 1, DIM);
     draw_bank(ui.gate, 180 - COLUMN, 238, SIZE_M, ui.cells[B_GATE]);
     draw_bank(ui.term, 180, 238, SIZE_M, ui.cells[B_TERM]);
     draw_bank(ui.desk, 180 + COLUMN, 238, SIZE_M, ui.cells[B_DESK]);
-    draw_bank(ui.status, 180, 284, SIZE_S, ui.cells[B_STATUS]);
+    draw_bank(ui.status, 180, 284, han ? HAN_S : SIZE_S, ui.cells[B_STATUS]);
     if (ui.notice) paint_notice();
     else if (f->share[0]) centred(180, 317, f->share, 0, 1, DIM);
 }

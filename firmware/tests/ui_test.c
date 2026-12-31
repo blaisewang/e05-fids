@@ -1,4 +1,5 @@
 /* Interaction and rendering invariants, compiled with the firmware sources. */
+#include "../src/han.c"
 #include "../src/ui.c"
 #include <assert.h>
 #include <stdio.h>
@@ -143,6 +144,41 @@ static void power(Board *b)
     assert(ui.menu == MENU_LEAVES && !ui_off() && hear(1500, &s) > 5 && s && ui_lit()); run(500, 0); assert(ui_off() && !ui_lit());      /* yes */
     press(BUTTON_SCREEN); press(BUTTON_NEXT); hold(BUTTON_SCREEN, 13); tap_at(180, 180); ui_power(64, 1, 0); b->count = 3; ui_board(b, now); run(5000, 0); assert(ui_off() && !ui_lit() && ui_leaves() < 0);   /* nothing brings the picture back */
 }
+/* The same board in Chinese, switching over at any moment, names of every length and unknown ones. */
+static void translate(Board *b)
+{
+    static const char *const names[] = {"上海虹桥", "三亚", "伊斯坦布尔", "新加坡", "Kuala Lumpur", "巴音布鲁克", "", "\xe9\xbe\x98\xe9\xbe\x98", "沈阳"};
+    b->flags |= BOARD_CHINESE; strcpy(b->airport, "北京首都 PEK");
+    for (int i = 0; i < b->count; i++) { strcpy(b->flights[i].city, names[i % 9]); strcpy(b->flights[i].airline, i % 4 ? "埃塞俄比亚航空" : "Nobody Air"); strcpy(b->flights[i].share, "经停 TPE"); }
+}
+static void words(Board *b)
+{
+    static Board other; const char *s = "a上海"; int i, k;
+    assert(letters(s) == 3 && letter(&s) == 'a' && letter(&s) == 0x4e0a && letter(&s) == 0x6d77 && !letter(&s) && !letter(&s));
+    assert(!han_find(0x9f98) && !han_find('A') && !han_find(0xffff)); for (i = 1; i <= han_count(); i++) assert(han_find(han_codes[i - 1]) == i);
+    make(b, BOARD_FLIGHTS); other = *b; translate(b);
+    ui.mode = MODE_LIST; ui_board(&other, now); press(BUTTON_NEXT); ui.page = 0; run(4000, 1);
+    ui_board(b, now); run(200, 1); assert(ui.layout[0] == ROW_CITY && ui.layout[2] == ROW_CITY_LONG && ui.layout[4] == ROW_CITY); run(3000, 1);
+    for (i = 0; i < 4; i++) assert(ui.list[0][CITY_AT + i].to == position(HAN_S, (unsigned[]){0x4e0a, 0x6d77, 0x8679, 0x6865}[i]) && ui.list[0][CITY_AT + i].to >= DRUM_SIZE);
+    assert(ui.list[4][CITY_AT].to == position(SIZE_S, 'N') && ui.list[4][CITY_AT + 3].to == 0);             /* no Chinese name: the code */
+    tap_at(180, ROW_TOP + ROWS * ROW_PITCH + 6); run(3000, 1); tap_at(180, ROW_TOP + ROWS * ROW_PITCH + 6); run(700, 1);
+    for (k = 0; k < 9; k++) { open_flight(k); run(150, 1); assert(ui.city_size == (chinese(b->flights[k].city) ? HAN_L : strlen(b->flights[k].city) > D_CITY ? SIZE_M : SIZE_L)); run(1200, 1); }
+    ui_board(&other, now); run(300, 1); ui_board(b, now); run(300, 1); assert(ui_mode() == MODE_DETAIL); close_flight(); run(1000, 1);
+    ui_button(now, BUTTON_NEXT, 1); run(300, 1); open_volume(); run(600, 1); close_volume(); open_menu(); run(700, 1);
+    switch_off(); run(300, 1); ui_board(&other, now); assert(ui.menu == MENU_LEAVES); run(1000, 1); ui_board(b, now); run(FAREWELL_MS, 0); assert(ui_off());   /* it still switches off */
+    ui.menu = MENU_CLOSED; ui.dark = 0; ui.full = 1; ui.input_ms = now; b->count = 0; ui_board(b, now); run(2000, 1); assert(ui.layout[2] == ROW_WORDS); ui_board(&other, now); run(2000, 1); assert(ui.layout[2] == ROW_LATIN);
+    b->count = 1; ui_board(b, now); run(2000, 1); b->count = 0; ui_board(b, now); run(100, 1); b->count = 9; ui_board(b, now); run(2000, 1);
+    srand(4);
+    for (i = 0; i < 4000; i++) {
+        if (ui_off()) { ui.menu = MENU_CLOSED; ui.dark = 0; ui.full = 1; }
+        k = rand() % 60;
+        if (k == 0) ui_button(now, rand() % 8 ? BUTTON_NEXT : BUTTON_SCREEN, rand() % 9 ? rand() % 4 : BUTTON_HELD_OFF);
+        else if (k < 10) ui_touch(now, rand() % 3 > 0, rand() % 360, rand() % 360);
+        else if (k == 10) { b->count = (uint8_t)(rand() % (BOARD_FLIGHTS + 1)); translate(b); ui_board(rand() % 3 ? b : &other, now); }
+        frame_step(ui_lit() && i % 3 == 0);
+    }
+    ui.menu = MENU_CLOSED; ui.dark = 0; ui_board(&other, now); run(1000, 0);
+}
 int main(void)
 {
     static Board b; int i;
@@ -195,7 +231,7 @@ int main(void)
     b.count = 0; ui_board(&b, now); run(3000, 1); assert(!ui.visible); tap_at(180, 180); ui_button(now, BUTTON_NEXT, 1); assert(ui_mode() == MODE_LIST);
     srand(9); make(&b, BOARD_FLIGHTS); ui_board(&b, now); now = 0xfffff000u; ui_board(&b, now); ui.page_ms = now + 5000;   /* timer rollover */
     for (i = 0; i < 6000; i++) { if (ui_off()) { ui.menu = MENU_CLOSED; ui.dark = 0; ui.full = 1; } int k = rand() % 40; if (k == 0) ui_button(now, rand() % 8 ? BUTTON_NEXT : BUTTON_SCREEN, rand() % 9 ? rand() % 4 : BUTTON_HELD_OFF); else if (k < 12) ui_touch(now, rand() % 3 != 0, rand() % 400 - 20, rand() % 400 - 20); else if (k == 12) { b.count = (uint8_t)(rand() % (BOARD_FLIGHTS + 1)); ui_board(&b, now); } if (k == 13) ui_settings(1 + rand() % 100, rand() % 101); frame_step(0); assert(ui_volume() <= 100 && ui_leaves() < 400); }
-    ui.menu = MENU_CLOSED; power(&b);
-    puts("PASS: partial repaint equals full repaint, paging, taps, swipes, refresh tracking, screen off by itself, once and twice, brightness, volume, what is heard, switching off, offline ageing, rollover, 6000 random steps");
+    ui.menu = MENU_CLOSED; power(&b); ui.menu = MENU_CLOSED; ui.dark = ui.holding = ui.splash = ui.tuning = 0; ui_power(80, 0, 0); words(&b);
+    puts("PASS: partial repaint equals full repaint, paging, taps, swipes, refresh tracking, screen off by itself, once and twice, brightness, volume, what is heard, switching off, offline ageing, rollover, 6000 random steps, Chinese and 4000 more with changing languages");
     return 0;
 }

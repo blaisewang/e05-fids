@@ -21,6 +21,8 @@ extern MockPort mock_port;
 #define JL_PORTB (&mock_port)
 u16 sys_timer_add(void *priv, void (*func)(void *priv), u32 msec);
 u32 sys_timer_get_ms(void);
+enum { P_MEMORY_UNUSED };
+static inline unsigned long memory_get_size(int type) { (void)type; return 60 * 1024; }
 u32 rand32(void);
 int gpio_read(u32 pin);
 u32 adc_get_value(u32 ch), adc_get_value_blocking(u32 ch);

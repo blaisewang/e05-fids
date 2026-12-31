@@ -1,6 +1,7 @@
 #include "sim.h"
 #include "../../../firmware/src/proto.h"
 #include "../../../firmware/src/ui.h"
+#include "../../../firmware/src/han.h"
 #include <stdio.h>
 #include <string.h>
 static Proto p;
@@ -33,6 +34,8 @@ unsigned sim_feed(const uint8_t *data, unsigned size, uint8_t *out, unsigned cap
     memcpy(out, reply, n);
     return n;
 }
+int sim_has(unsigned code) { return han_find(code) != 0; }
+int sim_characters(void) { return han_count(); }
 int sim_boards(void) { return boards; }
 int sim_settings(void) { return settings; }
 int sim_flights(void) { return last.count; }

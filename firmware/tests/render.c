@@ -4,12 +4,13 @@
 #include <stdio.h>
 #include <assert.h>
 static uint16_t screen[SIDE * SIDE];
+static const char *prefix = "";
 static void save(const char *dir, const char *name)
 {
     char path[512]; int i;
     memset(screen, 0, sizeof(screen));
     for (i = 0; i < SIDE; i += 30) ui_paint(screen + i * SIDE, SIDE, 0, i, SIDE, 30);
-    snprintf(path, sizeof(path), "%s/%s.ppm", dir, name);
+    snprintf(path, sizeof(path), "%s/%s%s.ppm", dir, prefix, name);
     FILE *f = fopen(path, "wb"); assert(f);
     fprintf(f, "P6 %d %d 255\n", SIDE, SIDE);
     for (i = 0; i < SIDE * SIDE; i++) {
@@ -20,12 +21,11 @@ static void save(const char *dir, const char *name)
     fclose(f);
 }
 static void run(uint32_t *now, uint32_t ms) { UiRect d[UI_DIRTY_MAX]; for (uint32_t e = *now + ms; *now < e; *now += 33) ui_tick(*now, d); }
-int main(int argc, char **argv)
+static void pictures(const char *dir, void (*sample_of)(Board *, int))
 {
-    static Board b; uint32_t now = 0; const char *dir = argc > 1 ? argv[1] : ".";
-    assert(argc == 2);
+    static Board b; uint32_t now = 0;
     ui_init("FIDS-7A3C", 7); run(&now, 2600); save(dir, "0-boot"); ui_power(6, 1, 1); run(&now, 2600); save(dir, "0-charging"); ui_power(64, 0, 0); run(&now, 2600); save(dir, "0-boot-battery");
-    sample_board(&b, BOARD_FLIGHTS);
+    sample_of(&b, BOARD_FLIGHTS);
     ui_link(1); ui_board(&b, now); run(&now, 420); save(dir, "1-flipping");
     run(&now, 3000); save(dir, "2-list"); ui_power(8, 0, 0); save(dir, "2-list-low"); ui_power(64, 0, 0); ui_power(64, 1, 0); run(&now, 330); save(dir, "2-plug"); run(&now, 1600); save(dir, "2-charge"); run(&now, 4000); save(dir, "2-list-charging"); ui_power(100, 2, 0); save(dir, "2-list-full");
     ui_touch(now, 1, 180, ROW_TOP + 2*ROW_PITCH + 10); ui_touch(now + 60, 0, 0, 0); now += 60; assert(ui_mode() == MODE_DETAIL);
@@ -39,5 +39,13 @@ int main(int argc, char **argv)
     open_volume(); run(&now, 1200); save(dir, "9-volume"); turn_volume(1); turn_volume(1); turn_volume(1); turn_volume(1); run(&now, 1200); save(dir, "9-volume-70"); while (ui_volume()) turn_volume(-1); run(&now, 1200); save(dir, "9-volume-muted"); ui_settings(100, 100); run(&now, 1200); save(dir, "9-volume-100"); close_volume(); run(&now, 3000);
     open_menu(); run(&now, 1500); save(dir, "9-power-usb"); ui_power(64, 0, 0); run(&now, 200); save(dir, "9-power"); switch_off(); run(&now, 1300); save(dir, "9-goodbye"); close_menu(); ui_power(64, 1, 0); run(&now, 5000);
     b.count = 1; ui_board(&b, now); run(&now, 3000); save(dir, "8-one-flight"); b.count = 0; ui_board(&b, now); run(&now, 3000); save(dir, "8-no-flight");
+    ui_power(6, 1, 1); run(&now, 2600); save(dir, "8-flat");
+}
+int main(int argc, char **argv)
+{
+    assert(argc == 2);
+    pictures(argv[1], sample_board);
+    prefix = "zh-";
+    pictures(argv[1], sample_chinese);
     return 0;
 }
