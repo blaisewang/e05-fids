@@ -10,7 +10,7 @@ func feed(_ d: Data) -> [(command: UInt8, body: Data)] {
     let n = [UInt8](d).withUnsafeBufferPointer { sim_feed($0.baseAddress, UInt32($0.count), &out, 1024) }
     return p.feed(Data(out.prefix(Int(n))))
 }
-func reset() { sim_reset(); let hello = feed(Wire.frame(Wire.Command.hello))[0].body; equal([UInt8](hello.prefix(3)), [2, 30, 7]); equal(Wire.font(hello: hello), badgeFont) }
+func reset() { sim_reset(); let hello = feed(Wire.frame(Wire.Command.hello))[0].body; equal([UInt8](hello.prefix(3)), [2, 30, 15]); equal(Wire.font(hello: hello), badgeFont); equal(Wire.longest(hello: hello), 7) }
 /// Uploads through the firmware's receiver the way Link does. Returns the commit code.
 func deliver(_ payload: Data, packet: Int = 244, damage: Bool = false) -> UInt8 {
     var last: (command: UInt8, body: Data)?
@@ -292,7 +292,9 @@ let demo = try await Demo().fetch(now: now)
 reset(); equal(deliver(demo.payload(c, now: now)), 0); equal(sim_flights(), 10)
 reset(); equal(deliver(Schedule(iata: "HKG", name: "", zone: HongKong.zone, flights: [], fetched: now).payload(c, now: now)), 0); equal(sim_flights(), 0)
 // Chinese: the tables, what the badge can draw, and a board all the way through
-for (code, name) in Chinese.airports { expect(code.count == 3 && (1...5).contains(name.count) && name.allSatisfy(badgeFont.contains), "\(code) \(name)") }
+for (code, name) in Chinese.airports { expect(code.count == 3 && (1...Wire.longest).contains(name.count) && name.allSatisfy(badgeFont.contains), "\(code) \(name)") }
+for (code, name) in Chinese.short { expect((1...5).contains(name.count) && Chinese.airports[code]!.count > 5 && name.allSatisfy(Set(fontSteps.prefix(2).map(\.characters).joined()).contains), "\(code) \(name)") }
+equal(["EZE", "EZE", "EZE", "PEK", "YGW", "???"].enumerated().map { Chinese.city($1, longest: [7, 6, 5, 5, 6, 7][$0]) }, ["布宜诺斯艾利斯", "布宜诺斯", "布宜诺斯", "北京首都", nil, nil])
 for (code, name) in Chinese.airlines { expect(code.count == 2 && (2...8).contains(name.count) && name.allSatisfy(badgeFont.contains), "\(code) \(name)") }
 expect(Chinese.airports.count > 600 && Chinese.airlines.count > 150, "names")
 equal(Int(sim_characters()), badgeFont.count); for c in badgeFont { expect(sim_has(c.unicodeScalars.first!.value) == 1, "\(c) is not in the firmware, run make_han.py") }
@@ -300,9 +302,12 @@ for code in ["TWU", "VDH", "ONT"] { expect(Chinese.airports[code] != nil, code) 
 for code in ["9G", "RF", "NU", "HB", "BI", "7G"] { expect(Chinese.airlines[code] != nil && airlineNames[code] != nil, code) }
 for code in ["JNH", "NZH", "YTY"] { expect(Chinese.airports[code] != nil && AeroDataBox.codes.values.contains(code), code) }
 // An older font: a name that it cannot draw in full stays in English
-expect(firstFont.count == 907 && firstFont.isSubset(of: badgeFont) && badgeFont.count > 907, "fonts")
-for (hello, font) in [([2, 24], []), ([2, 30, 1], []), ([2, 30, 3], firstFont), ([2, 30, 3, 0x8b, 3], firstFont), ([2, 30, 3, 255, 255], badgeFont)] as [([UInt8], Set<Character>)] { equal(Wire.font(hello: Data(hello)), font) }
+let firstFont = Set(fontSteps[0].characters), secondFont = firstFont.union(fontSteps[1].characters)
+expect(fontSteps.prefix(2).map(\.firmware) == ["1.2.0", "1.2.2"] && firstFont.count == 907 && secondFont.count == 1068 && badgeFont.count == fontSteps.map(\.characters.count).reduce(0, +), "fonts")
+for (hello, font) in [([2, 24], []), ([2, 30, 1], []), ([2, 30, 3], firstFont), ([2, 30, 3, 0x8b, 3], firstFont), ([2, 30, 7, 0x2b, 4], firstFont), ([2, 30, 7, 0x2c, 4], secondFont), ([2, 30, 3, 255, 255], badgeFont)] as [([UInt8], Set<Character>)] { equal(Wire.font(hello: Data(hello)), font) }
 var kushiro = Flight(scheduled: Date()); kushiro.number = "CI7520"; kushiro.place = "KUH"; kushiro.city = "Kushiro"
+let long = { var f = Flight(scheduled: Date()); f.number = "AC1"; f.place = "YPX"; f.city = "Puvirnituq"; return f }()
+equal([long.inChinese().city, long.inChinese(secondFont, longest: Wire.longest(hello: Data([2, 30, 7]))).city], ["普维尔尼图克", "Puvirnituq"])       // too long for the list of an older badge
 equal(kushiro.inChinese().city, "钏路"); equal(kushiro.inChinese(firstFont).city, "Kushiro"); equal(kushiro.inChinese(firstFont).airline, "中华航空")
 func chinese(_ s: String, _ n: Int) -> String { var d = Data(); d.field(s, n, font: badgeFont); equal(d.count, n); return String(decoding: d.prefix { $0 != 0 }, as: UTF8.self) }
 equal(chinese("北京首都 PEK", 24), "北京首都 PEK"); equal(chinese("中国国际航空", 8), "中国"); equal(chinese("Zürich", 24), "Zurich"); equal(chinese("鑫淼", 24), "xin miao")
@@ -312,7 +317,7 @@ var mixed = beijing; mixed.flights[0].status = .scheduled; mixed.flights[1].stat
 reset(); equal(deliver(mixed.payload(c, now: noon.addingTimeInterval(-1800))), 0); equal(sim_flights(), 8)
 let shown = (0..<8).map { row($0) }
 equal(Array(shown[0].prefix(4)), ["CA1857", "JNH", "嘉兴", "中国国际航空"]); equal(Array(shown[1].prefix(4)), ["MU5110", "XXX", "Nowhere", "中国东方航空"])
-expect(shown.contains { $0[0] == "MU5118" && $0[2] == "上海虹桥" && $0[7] == "DATA AERODATABOX" && $0.last == "布里斯班" }, "via"); expect(shown.contains { $0[2] == "亚的斯" && $0[3] == "埃塞俄比亚航空" }, "ADD")
+expect(shown.contains { $0[0] == "MU5118" && $0[2] == "上海虹桥" && $0[7] == "DATA AERODATABOX" && $0.last == "布里斯班" }, "via"); expect(shown.contains { $0[2] == "亚的斯亚贝巴" && $0[3] == "埃塞俄比亚航空" }, "ADD")
 equal(deliver(mixed.payload(c, now: noon.addingTimeInterval(-1800), stops: false)), 0)           // a badge without that line has it in the small print
 func small(_ number: String) -> [String] { (0..<8).map(row).filter { $0[0] == number }.flatMap { [$0[7], $0[11]] } }
 equal(small("CA1517"), ["经停 曼谷", ""]); equal(small("MU5118"), ["经停 BNE", ""])

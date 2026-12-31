@@ -49,7 +49,7 @@ static void handle(Proto *p, uint8_t cmd, const uint8_t *b, unsigned n)
     case CMD_HELLO:
         reply[0] = PROTOCOL_VERSION;
         reply[1] = BOARD_FLIGHTS;
-        reply[2] = FEATURE_SETTINGS | FEATURE_CHINESE | FEATURE_STOP;
+        reply[2] = FEATURE_SETTINGS | FEATURE_CHINESE | FEATURE_STOP | FEATURE_LONG;
         reply[3] = (uint8_t)p->characters;
         reply[4] = (uint8_t)(p->characters >> 8);
         proto_send(p, cmd, reply, 5);

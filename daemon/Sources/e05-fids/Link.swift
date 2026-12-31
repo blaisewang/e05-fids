@@ -9,7 +9,7 @@ final class Link: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     static let write = CBUUID(string: "C2E6FD02-E966-1000-8000-BEF9C223DF6A")
 
     /// Gets the number of flights the badge can hold, and the Chinese characters it can draw.
-    var compose: (Int, Set<Character>, Bool) -> Data? = { _, _, _ in nil }
+    var compose: (Int, Set<Character>, Bool, Int) -> Data? = { _, _, _, _ in nil }
     /// Brightness and volume, for badges that take them.
     var settings: () -> Data? = { nil }
     var onRefresh: () -> Void = {}
@@ -29,7 +29,7 @@ final class Link: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     /// The badge that macOS is to connect as soon as it hears it.
     private var awaited: CBPeripheral?
     private var input: CBCharacteristic?
-    private var room = 24, tunable = false, font = Set<Character>(), stops = false
+    private var room = 24, tunable = false, font = Set<Character>(), stops = false, longest = 5
     private var parser = Wire.Parser()
     private(set) var ready = false
     private var queue = [Data]()
@@ -166,6 +166,7 @@ final class Link: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
                 tunable = body.count >= 3 && body[body.startIndex + 2] & 1 != 0
                 font = Wire.font(hello: body)
                 stops = Wire.stops(hello: body)
+                longest = Wire.longest(hello: body)
                 ready = true
                 if let real = peripheral?.name { name = real }
                 onState("connected to \(name)")
@@ -201,7 +202,7 @@ final class Link: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
 
     private func next() -> UInt8 { serial &+= 1; return serial }
     private func upload() {
-        guard let p = peripheral, let payload = compose(room, font, stops) else { return }
+        guard let p = peripheral, let payload = compose(room, font, stops, longest) else { return }
         uploading = true
         let packet = min(244, p.maximumWriteValueLength(for: .withoutResponse))
         expect("upload", 20)

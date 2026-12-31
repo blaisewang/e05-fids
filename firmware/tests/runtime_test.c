@@ -135,7 +135,7 @@ int main(void)
         if (i % 10 == 0) {              /* reconnect now and then, with replies possibly in flight */
             pthread_mutex_lock(&stack); e05_disconnected(CONN); e05_connected(CONN); pthread_mutex_unlock(&stack);
             write_attr(H_NOTIFY_CCC, on, 2);
-            frame(CMD_HELLO, NULL, 0); reply(CMD_HELLO, r, 5); assert((r[3] | r[4] << 8) == 907 && r[0] == 2 && r[1] == BOARD_FLIGHTS && r[2] == (FEATURE_SETTINGS | FEATURE_CHINESE | FEATURE_STOP));
+            frame(CMD_HELLO, NULL, 0); reply(CMD_HELLO, r, 5); assert((r[3] | r[4] << 8) == 907 && r[0] == 2 && r[1] == BOARD_FLIGHTS && r[2] == (FEATURE_SETTINGS | FEATURE_CHINESE | FEATURE_STOP | FEATURE_LONG));
             d[0] = 60; d[1] = 30; frame(CMD_SETTINGS, d, 2); reply(CMD_SETTINGS, r, 1); assert(r[0] == RC_OK);
             frame(CMD_DIAG, NULL, 0); reply(CMD_DIAG, d, 34 + POWER_DIAG); assert((d[32 + POWER_DIAG] | d[33 + POWER_DIAG] << 8) == 60 * 64); assert(d[28 + POWER_DIAG] == FIDS_VERSION_PATCH && d[31 + POWER_DIAG] == 1); assert(d[24] == 0xa5 && d[22 + POWER_DIAG] == 0xa5 && d[23 + POWER_DIAG] == key_level && d[24 + POWER_DIAG] == (3980 & 255) && d[25 + POWER_DIAG] == 3980 >> 8);
         }

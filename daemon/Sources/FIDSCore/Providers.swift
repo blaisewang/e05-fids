@@ -24,7 +24,7 @@ public func makeProvider(_ config: Config) throws -> Provider {
     }
 }
 
-let userAgent = "e05-fids/1.2.3"
+let userAgent = "e05-fids/1.2.4"
 
 func download(_ address: String) async throws -> Data {
     var request = URLRequest(url: URL(string: address)!, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 25)

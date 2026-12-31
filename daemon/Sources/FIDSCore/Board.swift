@@ -40,10 +40,10 @@ public struct Schedule {
 
     /// Board format version 1, see docs/protocol.md.
     /// `room` is the number of flights the badge can hold, `font` the Chinese characters its firmware has, if any,
-    /// and `stops` tells if it has a line for a stop on the way.
-    public func payload(_ config: Config, now: Date, room: Int = .max, font: Set<Character> = badgeFont, stops: Bool = true) -> Data {
+    /// `stops` tells if it has a line for a stop on the way, and `longest` how many characters of a city its list shows.
+    public func payload(_ config: Config, now: Date, room: Int = .max, font: Set<Character> = badgeFont, stops: Bool = true, longest: Int = Wire.longest) -> Data {
         let translate = !font.isEmpty && config.chinese, font = translate ? font : []
-        let list = current(config, now: now, room: room).map { translate ? $0.inChinese(font) : $0 }
+        let list = current(config, now: now, room: room).map { translate ? $0.inChinese(font, longest: longest) : $0 }
         var d = Data("F1".utf8)
         var flags: UInt8 = demo ? 8 : 0
         if config.touch.swapXY { flags |= 1 }
@@ -56,7 +56,7 @@ public struct Schedule {
         d.le(UInt16(config.pageSeconds))
         d.append(contentsOf: [UInt8(list.count), 128])
         d.field(iata, 4)
-        d.field(translate ? Chinese.airports[iata].map { "\($0) \(iata)" } ?? name : name, 24, font: font)
+        d.field(translate ? Chinese.city(iata, longest: 6).map { "\($0) \(iata)" } ?? name : name, 24, font: font)
         // Stale after three missed downloads. They pause while the screen is dark, so half an hour is no reason yet.
         d.le(UInt16(min(65535, max(1800, config.interval(after: self) * 3))))
         d.le(config.screenSeconds == 0 ? UInt16.max : UInt16(config.screenSeconds))
@@ -125,11 +125,22 @@ public enum Wire {
     public static func font(hello: Data) -> Set<Character> {
         let b = [UInt8](hello)
         guard b.count >= 3, b[2] & 2 != 0 else { return [] }
-        return b.count >= 5 && Int(b[3]) | Int(b[4]) << 8 >= badgeFont.count ? badgeFont : firstFont
+        let count = b.count >= 5 ? Int(b[3]) | Int(b[4]) << 8 : 0
+        var font = Set(fontSteps[0].characters)
+        for step in fontSteps.dropFirst() {
+            let more = font.union(step.characters)
+            if more.count > count { break }
+            font = more
+        }
+        return font
     }
 
     /// Whether a badge shows a stop on the way, from its HELLO reply.
     public static func stops(hello: Data) -> Bool { hello.count >= 3 && [UInt8](hello)[2] & 4 != 0 }
+
+    /// How many Chinese characters of a city the list shows, from the HELLO reply.
+    public static func longest(hello: Data) -> Int { hello.count >= 3 && [UInt8](hello)[2] & 8 != 0 ? longest : 5 }
+    public static let longest = 7
 
     /// The common zlib CRC-32.
     public static func crc32(_ data: Data) -> UInt32 {

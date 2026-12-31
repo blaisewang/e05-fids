@@ -68,7 +68,7 @@ AeroDataBox 的[条款](https://aerodatabox.com/terms) 6.1.6 不允许用多个�
 
 它们不耗额度，间隔用 `refreshByProvider` 调整。羽田和迪拜每次下载的文件较大，所以默认间隔更长。
 
-奥斯陆的数据是挪威机场公司的开放数据：[Flight data from Avinor](https://www.avinor.no)。它的[条款](https://partner.avinor.no/en/services/flight-data/)要求在航班旁边标明来源，所以详情页底部显示 `DATA FROM AVINOR`，`fids status` 里是完整的说明和网址。
+奥斯陆的数据是挪威机场公司的开放数据：[Flight data from Avinor](https://www.avinor.no)。它的[条款](https://partner.avinor.no/en/services/flight-data/)要求在航班旁边标明来源，所以列表和详情页底部都显示 `DATA FROM AVINOR`，`fids status` 里是完整的说明和网址。
 
 其他几个用的是机场网站自己的公开数据，不是有承诺的正式接口，格式可能变化。羽田和成田的网站只写明允许个人使用（[羽田](https://tokyo-haneda.com/en/site_policy)、[成田](https://www.narita-airport.jp/zh-tc/copyright/)），公开展示或商用前请先看各自的条款。
 

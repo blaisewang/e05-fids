@@ -39,7 +39,7 @@ Use [E05 Rescue Assistant](https://github.com/Binarytree200/E05-Private-DevKit) 
 
 ## Fonts and preview pictures
 
-After adding names, or changing Chinese words in the firmware, generate the Chinese font again. Use the variable version of [Noto Sans SC](https://github.com/google/fonts/tree/main/ofl/notosanssc) from Google Fonts:
+If added names, or changed Chinese words in the firmware, need characters that the font lacks, generate the Chinese font again. New characters are recorded under the version in `firmware/src/version.h`, so raise that first. Use the variable version of [Noto Sans SC](https://github.com/google/fonts/tree/main/ofl/notosanssc) from Google Fonts:
 
 ```sh
 pip install fonttools

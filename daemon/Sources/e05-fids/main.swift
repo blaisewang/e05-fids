@@ -52,10 +52,10 @@ final class Daemon {
         config = try Config.load(configURL)
         _ = try makeProvider(config)
         choose()
-        link.compose = { [unowned self] room, font, stops in
+        link.compose = { [unowned self] room, font, stops, longest in
             if config.chinese, font.isEmpty, !untranslated { log("this badge firmware has no Chinese, sending English") }
             untranslated = config.chinese && font.isEmpty
-            return schedule.map { $0.payload(self.config, now: Date(), room: room, font: font, stops: stops) }
+            return schedule.map { $0.payload(self.config, now: Date(), room: room, font: font, stops: stops, longest: longest) }
         }
         link.settings = { [unowned self] in Wire.settings(self.config) }
         link.onState = { [unowned self] s in

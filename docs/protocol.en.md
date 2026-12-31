@@ -25,7 +25,7 @@ Subscribe to `fd01` first, then write to `fd02`. Only one host can be connected 
 
 | cmd | Data | Data in the reply |
 |---|---|---|
-| `10` HELLO | none | `[protocol version=2, most flights, features, characters u16]`. Bit 0 of the features means SETTINGS is supported, bit 1 means Chinese is, bit 2 means a stop on the way has a line of its own. The last is the number of Chinese characters in the badge's font. 1.2.0 does not send it, so go by the length you receive |
+| `10` HELLO | none | `[protocol version=2, most flights, features, characters u16]`. Bit 0 of the features means SETTINGS is supported, bit 1 means Chinese is, bit 2 means a stop on the way has a line of its own, bit 3 means the list shows city names of 6 or 7 Chinese characters. The last is the number of Chinese characters in the badge's font. 1.2.0 does not send it, so go by the length you receive |
 | `20` BEGIN | `[total length u16]` | `[result]` |
 | `21` DATA | `[offset u16, content…]`, strictly in order | none on success, `[result]` on an error |
 | `22` COMMIT | `[CRC-32 u32]`, as in zlib, over the whole content | `[result]` |
@@ -70,7 +70,7 @@ A header of 48 bytes, then 128 bytes for each flight, sorted by time. At most 30
 | 39 | 24 characters | Destination city |
 | 63 | 24 characters | Airline |
 | 87 | 24 characters | Stop on the way, 0 for a direct flight. Firmware without bit 2 of the HELLO features ignores it |
-| 111 | 16 characters | Small print at the bottom, such as a codeshare number |
+| 111 | 16 characters | Small print at the bottom, such as a codeshare number. If it starts with `DATA FROM `, the list shows it at the bottom too, for sources that have to be named |
 | 127 | u8 | 0 |
 
 ### Chinese
@@ -79,9 +79,9 @@ With bit 6 of the flags set, the badge's own words are in Chinese, and five fiel
 
 - Only send this if bit 1 of the HELLO features is set. Older firmware refuses the whole content with result `4`.
 - Characters from U+3000 to U+9FFF are allowed, 3 bytes each. Never cut one in half, or the whole content is refused.
-- The badge only has the Chinese characters it needs, and how many depends on the firmware. In `daemon/Sources/FIDSCore/BadgeFont.swift`, `badgeFont` is the font of the current firmware and `firstFont` that of 1.2.0, which every later firmware includes.
-- Characters outside the font are not refused, but stay blank. Compare the number in the HELLO reply before sending: if it is at least the size of `badgeFont`, use all of it, otherwise only `firstFont`.
-- Keep city names to 5 characters. In the list, a destination without a Chinese name appears as its code.
+- The badge only has the Chinese characters it needs, and how many depends on the firmware. In `daemon/Sources/FIDSCore/BadgeFont.swift`, `fontSteps` lists the characters that each firmware added. A later firmware has all of the earlier ones.
+- Characters outside the font are not refused, but stay blank. Before sending, compare the number in the HELLO reply with the running total of `fontSteps`, and use only what the badge has. Firmware that sends no number has the first step only.
+- City names may have up to 7 characters, or 5 if bit 3 of the HELLO features is not set. The list cuts off the rest. In the list, a destination without a Chinese name appears as its code.
 
 ## Status data
 

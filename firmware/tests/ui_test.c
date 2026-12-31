@@ -147,7 +147,7 @@ static void power(Board *b)
 /* The same board in Chinese, switching over at any moment, names of every length and unknown ones. */
 static void translate(Board *b)
 {
-    static const char *const names[] = {"上海虹桥", "三亚", "伊斯坦布尔", "新加坡", "Kuala Lumpur", "巴音布鲁克", "", "\xe9\xbe\x98\xe9\xbe\x98", "沈阳"};
+    static const char *const names[] = {"上海虹桥", "三亚", "伊斯坦布尔", "普维尔尼图克", "Kuala Lumpur", "库居阿尔阿皮克", "", "\xe9\xbe\x98\xe9\xbe\x98", "沈阳"};
     b->flags |= BOARD_CHINESE; strcpy(b->airport, "北京首都 PEK");
     for (int i = 0; i < b->count; i++) { strcpy(b->flights[i].city, names[i % 9]); strcpy(b->flights[i].airline, i % 4 ? "埃塞俄比亚航空" : "Nobody Air"); strcpy(b->flights[i].share, "经停 TPE"); strcpy(b->flights[i].stop, i % 5 == 1 ? names[i % 9] : i % 5 == 3 ? "上海虹桥上海虹桥" : ""); }
 }
@@ -158,12 +158,14 @@ static void words(Board *b)
     assert(!han_find(0x9f98) && !han_find('A') && !han_find(0xffff)); for (i = 1; i <= han_count(); i++) assert(han_find(han_codes[i - 1]) == i);
     make(b, BOARD_FLIGHTS); other = *b; translate(b);
     ui.mode = MODE_LIST; ui_board(&other, now); press(BUTTON_NEXT); ui.page = 0; run(4000, 1);
-    ui_board(b, now); run(200, 1); assert(ui.layout[0] == ROW_CITY && ui.layout[2] == ROW_CITY_LONG && ui.layout[4] == ROW_CITY); run(3000, 1);
+    ui_board(b, now); run(200, 1); assert(ui.layout[0] == ROW_CITY && ui.layout[2] == 5 && ui.layout[3] == 6 && ui.layout[4] == ROW_CITY && ui.layout[5] == ROW_CITY_MOST); run(3000, 1);
     for (i = 0; i < 4; i++) assert(ui.list[0][CITY_AT + i].to == position(HAN_S, (unsigned[]){0x4e0a, 0x6d77, 0x8679, 0x6865}[i]) && ui.list[0][CITY_AT + i].to >= DRUM_SIZE);
+    assert(ui.list[5][LEAVES - 1].to == position(HAN_SEVEN, 0x514b) && ui.list[3][LEAVES - 2].to == position(HAN_SIX, 0x514b) && !ui.list[3][LEAVES - 1].to);  /* the last character of long names */
     assert(ui.list[4][CITY_AT].to == position(SIZE_S, 'N') && ui.list[4][CITY_AT + 3].to == 0);             /* no Chinese name: the code */
     tap_at(180, ROW_TOP + ROWS * ROW_PITCH + 6); run(3000, 1); tap_at(180, ROW_TOP + ROWS * ROW_PITCH + 6); run(700, 1);
-    for (k = 0; k < 9; k++) { open_flight(k); run(150, 1); assert(ui.city_size == (chinese(b->flights[k].city) ? b->flights[k].stop[0] ? HAN_M : HAN_L : b->flights[k].stop[0] || strlen(b->flights[k].city) > D_CITY ? SIZE_M : SIZE_L)); run(1200, 1); }
-    ui_board(&other, now); run(300, 1); ui_board(b, now); run(300, 1); assert(ui_mode() == MODE_DETAIL); close_flight(); run(1000, 1);
+    for (k = 0; k < 9; k++) { open_flight(k); run(150, 1); assert(ui.city_size == (chinese(b->flights[k].city) ? b->flights[k].stop[0] || letters(b->flights[k].city) > 6 ? HAN_M : HAN_L : b->flights[k].stop[0] || strlen(b->flights[k].city) > D_CITY ? SIZE_M : SIZE_L)); run(1200, 1); }
+    assert(!source()); strcpy(ui.board.flights[ui.order[0]].share, "DATA FROM AVINOR"); assert(source() && text_width("DATA FROM AVINOR 00:00", 0, 1) < 170); run(200, 1); strcpy(ui.board.flights[ui.order[0]].share, "DATA AERODATABOX"); assert(!source());
+    ui_board(&other, now); run(300, 1); ui_board(b, now); run(300, 1); assert(ui_mode() == MODE_DETAIL && !source()); close_flight(); run(1000, 1);
     ui_button(now, BUTTON_NEXT, 1); run(300, 1); open_volume(); run(600, 1); close_volume(); open_menu(); run(700, 1);
     switch_off(); run(300, 1); ui_board(&other, now); assert(ui.menu == MENU_LEAVES); run(1000, 1); ui_board(b, now); run(FAREWELL_MS, 0); assert(ui_off());   /* it still switches off */
     ui.menu = MENU_CLOSED; ui.dark = 0; ui.full = 1; ui.input_ms = now; b->count = 0; ui_board(b, now); run(2000, 1); assert(ui.layout[2] == ROW_WORDS); ui_board(&other, now); run(2000, 1); assert(ui.layout[2] == ROW_LATIN);

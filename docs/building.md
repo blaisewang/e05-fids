@@ -39,7 +39,7 @@ python3 firmware/package.py <FIDS_RUN>                              # 封装并�
 
 ## 字库和预览图
 
-增加译名，或改动固件里的中文后，要重新生成汉字字库。字体用 Google Fonts 上的 [Noto Sans SC](https://github.com/google/fonts/tree/main/ofl/notosanssc) 可变字体版本：
+增加译名，或改动固件里的中文后，如果用到了字库里没有的字，要重新生成汉字字库。新字按 `firmware/src/version.h` 里的版本号记录，请先改版本号。字体用 Google Fonts 上的 [Noto Sans SC](https://github.com/google/fonts/tree/main/ofl/notosanssc) 可变字体版本：
 
 ```sh
 pip install fonttools

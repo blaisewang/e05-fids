@@ -68,7 +68,7 @@ Section 6.1.6 of the AeroDataBox [terms](https://aerodatabox.com/terms) forbids 
 
 They cost no quota. Change the time with `refreshByProvider`. Haneda and Dubai send large files, so they are asked less often.
 
-Oslo uses the open data of the Norwegian airport operator: [Flight data from Avinor](https://www.avinor.no). Its [terms](https://partner.avinor.no/en/services/flight-data/) require the source to be named next to the flights, so the details show `DATA FROM AVINOR` at the bottom, and `fids status` has the full line with the address.
+Oslo uses the open data of the Norwegian airport operator: [Flight data from Avinor](https://www.avinor.no). Its [terms](https://partner.avinor.no/en/services/flight-data/) require the source to be named next to the flights, so the list and the details show `DATA FROM AVINOR` at the bottom, and `fids status` has the full line with the address.
 
 The others use the public data of the airports' own websites. These are not official interfaces, and their format may change. The websites of Haneda and Narita only mention personal use as allowed ([Haneda](https://tokyo-haneda.com/en/site_policy), [Narita](https://www.narita-airport.jp/zh-tc/copyright/)). Read the terms of each airport before you show its flights in public or commercially.
 
