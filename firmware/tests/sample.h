@@ -5,10 +5,10 @@ static const struct { int h, m, e; const char *n, *d, *g, *t, *k, *c, *a, *sh; i
     {13,25,0,"HU7181","HAK","29","T2","B","Haikou","Hainan Airlines","",ST_BOARDING},
     {13,30,25,"CA937","LHR","E18","T3","H","London","Air China","",ST_DELAYED},
     {13,45,0,"SQ801","SIN","E21","T3","J","Singapore","Singapore Airlines","",ST_BOARDING_SOON},
-    {14,5,0,"LH721","FRA","E26","T3","G","Frankfurt","Lufthansa","",ST_SCHEDULED},
+    {14,5,0,"CA931","FRA","E26","T3","H","Frankfurt","Air China","",ST_SCHEDULED},
     {14,20,0,"CA1831","SHA","C08","T3","F","Shanghai","Air China","",ST_CANCELLED},
     {14,35,0,"UA889","SFO","E11","T3","K","San Francisco","United Airlines","",ST_SCHEDULED},
-    {14,50,0,"NH956","NRT","E15","T3","H","Tokyo Narita","All Nippon Airways","",ST_SCHEDULED},
+    {14,50,0,"CA167","HND","E15","T3","H","Tokyo Haneda","Air China","",ST_SCHEDULED},
     {15,0,15,"HU7609","SHA","31","T2","B","Shanghai","Hainan Airlines","",ST_ESTIMATED},
     {15,15,0,"CX391","HKG","E09","T3","J","Hong Kong","Cathay Pacific","",ST_SCHEDULED},
     {15,30,0,"CA1415","CTU","C31","T3","F","Chengdu","Air China","ZH1415",ST_SCHEDULED},
@@ -33,7 +33,7 @@ static void sample_board(Board *b, int count)
 static void sample_chinese(Board *b, int count)
 {
     static const char *const words[SAMPLES][2] = {{"上海虹桥","中国国际航空"},{"海口","海南航空"},{"伦敦","中国国际航空"},{"新加坡","新加坡航空"},
-        {"法兰克福","汉莎航空"},{"上海虹桥","中国国际航空"},{"旧金山","美国联合航空"},{"东京成田","全日空"},{"上海虹桥","海南航空"},{"香港","国泰航空"},
+        {"法兰克福","中国国际航空"},{"上海虹桥","中国国际航空"},{"旧金山","美国联合航空"},{"东京羽田","中国国际航空"},{"上海虹桥","海南航空"},{"香港","国泰航空"},
         {"成都双流","中国国际航空"},{"迪拜","阿联酋航空"},{"伊斯坦布尔","土耳其航空"}};
     sample_board(b, count);
     b->flags |= BOARD_CHINESE;

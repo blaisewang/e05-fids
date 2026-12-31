@@ -55,9 +55,9 @@ enum Chinese {
         CGK 雅加达 DPS 巴厘岛 SUB 泗水 KNO 棉兰 UPG 望加锡 YIA 日惹 MDC 美娜多 BTH 巴淡岛 LOP 龙目岛
         MNL 马尼拉 CEB 宿务 CRK 克拉克 KLO 长滩岛 MPH 长滩岛 DVO 达沃 PPS 公主港 TAG 薄荷岛 ILO 伊洛伊洛
         DEL 德里 BOM 孟买 BLR 班加罗尔 CCU 加尔各答 MAA 金奈 HYD 海得拉巴 COK 科钦 AMD 艾哈迈达 GOI 果阿 GOX 果阿
-        DAC 达卡 CGP 吉大港 KTM 加德满都 PKR 博卡拉 PBH 帕罗 CMB 科伦坡 HRI 汉班托塔 MLE 马累 ISB 伊斯兰堡 KHI 卡拉奇 LHE 拉合尔 KBL 喀布尔
+        DAC 达卡 CGP 吉大港 KTM 加德满都 PKR 博卡拉 PBH 帕罗 CMB 科伦坡 HRI 汉班托塔 MLE 马累 ISB 伊斯兰堡 KHI 卡拉奇 LHE 拉合尔 KBL 喀布尔 HEA 赫拉特 STV 苏拉特
 
-        DXB 迪拜 DWC 迪拜 AUH 阿布扎比 SHJ 沙迦 RKT 哈伊马角 DOH 多哈 KWI 科威特 BAH 巴林 MCT 马斯喀特 RUH 利雅得 JED 吉达 DMM 达曼 MED 麦地那
+        DXB 迪拜 DWC 迪拜 AUH 阿布扎比 SHJ 沙迦 RKT 哈伊马角 DOH 多哈 KWI 科威特 BAH 巴林 MCT 马斯喀特 RUH 利雅得 JED 吉达 DMM 达曼 MED 麦地那 HAS 哈伊勒 TIF 塔伊夫 TUU 塔布克
         IKA 德黑兰 THR 德黑兰 BGW 巴格达 EBL 埃尔比勒 AMM 安曼 BEY 贝鲁特 TLV 特拉维夫 IST 伊斯坦布尔 SAW 伊斯坦布尔 ESB 安卡拉 AYT 安塔利亚 ADB 伊兹密尔
         CAI 开罗 SPX 开罗 HBE 亚历山大 SSH 沙姆沙伊赫 HRG 赫尔格达 ADD 亚的斯 NBO 内罗毕 DAR 达累斯 ZNZ 桑给巴尔 EBB 恩德培 KGL 基加利 JIB 吉布提 KRT 喀土穆
         JNB 约翰内斯堡 CPT 开普敦 DUR 德班 HRE 哈拉雷 LUN 卢萨卡 MPM 马普托 LAD 卢安达 NBJ 卢安达 WDH 温得和克 GBE 哈博罗内 TNR 塔那那利佛 MRU 毛里求斯 SEZ 塞舌尔 RUN 留尼汪
@@ -117,7 +117,7 @@ enum Chinese {
         NUE 纽伦堡 BRE 不来梅 DRS 德累斯顿 FDH 腓特烈港 FMM 梅明根 INN 因斯布鲁克 GRZ 格拉茨 LNZ 林茨 TRN 都灵 BGY 贝加莫 VRN 维罗纳 CTA 卡塔尼亚 BRI 巴里 PMO 巴勒莫 CIA 罗马 GOA 热那亚 BZO 博尔扎诺 OLB 奥尔比亚 SUF 拉默齐亚
         AOI 安科纳 CAG 卡利亚里 SKG 塞萨洛尼基 HER 伊拉克利翁 CFU 科孚岛 ECN 尼科西亚 PFO 帕福斯 SPU 斯普利特 DBV 杜布罗夫 SJJ 萨拉热窝 TGD 波德戈里察 PRN 普里什蒂纳 INI 尼什 KVO 克拉列沃 VAR 瓦尔纳 PDV 普罗夫迪夫 BOJ 布尔加斯
         CLJ 克卢日 TSR 蒂米什瓦拉 GHV 布拉索夫 CND 康斯坦察 CRA 克拉约瓦 IAS 雅西 SBZ 锡比乌 DEB 德布勒森 BTS 布拉迪斯 RMO 基希讷乌 GDN 格但斯克 POZ 波兹南 WRO 弗罗茨瓦夫 WMI 华沙 KTW 卡托维兹 RZE 热舒夫 PLQ 帕兰加
-        BLL 比隆 AAL 奥尔堡 LPI 林雪平 SCR 塞伦 TOS 特罗姆瑟 SVG 斯塔万格 TRD 特隆赫姆 KRS 克里斯蒂安 AES 奥勒松 TRF 桑讷菲尤 ALF 阿尔塔 EVE 哈尔斯塔 KTT 基蒂莱 KAO 库萨莫 IVL 伊瓦洛 ENF 埃农泰基厄 AEY 阿克雷里
+        BLL 比隆 AAL 奥尔堡 LPI 林雪平 SCR 塞伦 TOS 特罗姆瑟 SVG 斯塔万格 TRD 特隆赫姆 KRS 克里斯蒂安 AES 奥勒松 TRF 桑讷菲尤 ALF 阿尔塔 EVE 哈尔斯塔 HAU 海于格松 KKN 希尔克内斯 LYR 朗伊尔城 MOL 莫尔德 RRS 勒罗斯 SOG 松达尔 SZZ 什切青 KTT 基蒂莱 KAO 库萨莫 IVL 伊瓦洛 ENF 埃农泰基厄 AEY 阿克雷里
         MRV 矿水城 KRR 克拉斯诺达 MCX 马哈奇卡拉 AER 索契 KUF 萨马拉 UFA 乌法 TJM 秋明 VOG 伏尔加格勒 CEK 车里雅宾 GRV 格罗兹尼 PEE 彼尔姆 OGZ 弗拉季高加 BUS 巴统 KUT 库塔伊西 URA 乌拉尔斯克 UGC 乌尔根奇
 
         COV 阿达纳 ADA 阿达纳 ASR 开塞利 GZT 加济安泰普 TZX 特拉布宗 BAL 巴特曼 NAV 内夫谢希尔 SZF 萨姆松 DIY 迪亚巴克尔 VAN 凡城 BJV 博德鲁姆 RZV 里泽 KYA 科尼亚 DLM 达拉曼 ERZ 埃尔祖鲁姆 OGU 奥尔杜 EZS 埃拉泽 HTY 哈塔伊

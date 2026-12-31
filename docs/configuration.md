@@ -6,11 +6,11 @@
 
 | 字段 | 默认 | 说明 |
 |---|---|---|
-| `provider` | `"aerodatabox"` | `aerodatabox` 任意机场（要密钥）、`hkg` 香港、`tpe` 桃园、`command` 自定义、`demo` 演示 |
+| `provider` | `"aerodatabox"` | `aerodatabox` 任意机场（要密钥）、`hkg` 等[不需要密钥的机场](#不需要密钥的机场)、`command` 自定义、`demo` 演示 |
 | `airport` | `"PEK"` | `aerodatabox` 显示的机场，三字码 |
 | `fallback` | `"hkg"` | `aerodatabox` 没有可用额度时换成哪个数据源，留空则保留上次的航班 |
 | `refreshSeconds` | `1800` | 下载间隔，最小 30。两次下载之间，daemon 每 5 分钟用已下载的航班补满徽章，不消耗额度 |
-| `refreshByProvider` | `{"hkg": 300, "tpe": 300}` | 个别数据源单独的下载间隔，最小 30，没列出的用 `refreshSeconds`。作为 `fallback` 顶替时也按这里的间隔 |
+| `refreshByProvider` | 见[下文](#不需要密钥的机场) | 个别数据源单独的下载间隔，最小 30，例如 `{"hkg": 120}`。没列出的保持默认值，没有默认值的用 `refreshSeconds`。作为 `fallback` 顶替时也按这里的间隔 |
 | `pageSeconds` | `12` | 每页停留时间 |
 | `maxFlights` | `30` | 每页 6 班，30 班是 5 页，也是固件上限 |
 | `hoursAhead` | `6` | 只显示几小时内的航班，1 到 24。深夜航班少时页数随之减少；一班都没有时显示接下来的 6 班 |
@@ -55,9 +55,22 @@
 
 AeroDataBox 的[条款](https://aerodatabox.com/terms) 6.1.6 不允许用多个账号或密钥换取额外的免费额度。免费套餐还要求标明数据来源，所以没有共享航班号的航班在详情页底部显示 `DATA AERODATABOX`。
 
-## 香港和桃园
+## 不需要密钥的机场
 
-香港和桃园用的是机场网站自己的公开数据，不需要密钥。它们不是有承诺的正式接口，格式可能变化。因为不耗额度，默认每 5 分钟下载一次，用 `refreshByProvider` 调整。
+| `provider` | 机场 | 默认间隔（秒） | 数据里没有的 |
+|---|---|---|---|
+| `hkg` | 香港 | 300 | |
+| `tpe` | 台北桃园 | 300 | 登机状态 |
+| `hnd` | 东京羽田 | 600 | 国内线的值机柜台和次日航班 |
+| `nrt` | 东京成田 | 300 | 经停地，次日的登机口 |
+| `dxb` | 迪拜国际 | 600 | 值机柜台 |
+| `osl` | 奥斯陆 | 300 | 航站楼、共享航班号、登机状态 |
+
+它们不耗额度，间隔用 `refreshByProvider` 调整。羽田和迪拜每次下载的文件较大，所以默认间隔更长。
+
+奥斯陆的数据是挪威机场公司的开放数据：[Flight data from Avinor](https://www.avinor.no)。它的[条款](https://partner.avinor.no/en/services/flight-data/)要求在航班旁边标明来源，所以详情页底部显示 `DATA FROM AVINOR`，`fids status` 里是完整的说明和网址。
+
+其他几个用的是机场网站自己的公开数据，不是有承诺的正式接口，格式可能变化。羽田和成田的网站只写明允许个人使用（[羽田](https://tokyo-haneda.com/en/site_policy)、[成田](https://www.narita-airport.jp/zh-tc/copyright/)），公开展示或商用前请先看各自的条款。
 
 ## 其他机场
 

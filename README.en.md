@@ -21,7 +21,7 @@ The firmware's own drawing code made these pictures on a computer. They show Bei
 ## Features
 
 - A split-flap list of up to 30 flights on 5 pages. Tap a row for the gate, terminal, check-in desk, state and a countdown.
-- Almost any airport, with data from AeroDataBox, Hong Kong airport, Taoyuan airport or a program of your own.
+- Almost any airport, with data from AeroDataBox or a program of your own. Some airports have free public data and need no key, see [Configuration](docs/configuration.en.md#airports-without-a-key).
 - English and Chinese, switched with one command.
 - Keeps showing flights when the sender is gone, and removes those that have left by its own clock.
 - Flap sounds, brightness, volume, automatic screen off, power off and charging.
@@ -38,7 +38,7 @@ daemon/fids install       # build, install to ~/Applications and start at every 
 
 macOS asks for permission to use Bluetooth. The badge cannot connect until you allow it. macOS may ask again after you reinstall.
 
-**3. Choose the flights.** The default is Beijing Capital from AeroDataBox, which needs [a key](docs/configuration.en.md#aerodatabox-keys). Without a key you get Hong Kong airport, with nothing to set up.
+**3. Choose the flights.** The default is Beijing Capital from AeroDataBox, which needs [a key](docs/configuration.en.md#aerodatabox-keys). Without a key you get Hong Kong airport, with nothing to set up, or [another airport without a key](docs/configuration.en.md#airports-without-a-key).
 
 | Command | What it does |
 |---|---|

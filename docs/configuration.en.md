@@ -6,11 +6,11 @@ The file is `~/.config/e05-fids/config.json`. Missing settings use their default
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `provider` | `"aerodatabox"` | `aerodatabox` for almost any airport (needs a key), `hkg` for Hong Kong, `tpe` for Taoyuan, `command` for your own program, `demo` for a demonstration |
+| `provider` | `"aerodatabox"` | `aerodatabox` for almost any airport (needs a key), `hkg` and the other [airports without a key](#airports-without-a-key), `command` for your own program, `demo` for a demonstration |
 | `airport` | `"PEK"` | The airport for `aerodatabox`, as a three-letter code |
 | `fallback` | `"hkg"` | The provider to use when `aerodatabox` has no quota left. Empty keeps the last flights |
 | `refreshSeconds` | `1800` | Time between downloads, at least 30. In between, the sender tops up the badge every 5 minutes from what it already has, which uses no quota |
-| `refreshByProvider` | `{"hkg": 300, "tpe": 300}` | A separate time between downloads for single providers, at least 30. The others use `refreshSeconds`. It also applies while a provider stands in as `fallback` |
+| `refreshByProvider` | See [below](#airports-without-a-key) | A separate time between downloads for single providers, at least 30, for example `{"hkg": 120}`. The ones you leave out keep their default, or use `refreshSeconds` if they have none. It also applies while a provider stands in as `fallback` |
 | `pageSeconds` | `12` | How long each page stays |
 | `maxFlights` | `30` | A page holds 6 flights, so 30 are 5 pages. The firmware takes no more |
 | `hoursAhead` | `6` | Only shows flights within this many hours, 1 to 24. There are fewer pages at night. With no flights at all it shows the next 6 |
@@ -55,9 +55,22 @@ Subscribe to [AeroDataBox](https://rapid.aerodatabox.com/pricing) on RapidAPI an
 
 Section 6.1.6 of the AeroDataBox [terms](https://aerodatabox.com/terms) forbids using several accounts or keys to get more free quota. The free plan also requires you to name the source, so flights without a codeshare number show `DATA AERODATABOX` at the bottom of their details.
 
-## Hong Kong and Taoyuan
+## Airports without a key
 
-These use the public data of the airports' own websites and need no key. They are not official interfaces, and their format may change. As they cost no quota, the default is one download every 5 minutes. Change it with `refreshByProvider`.
+| `provider` | Airport | Default time between downloads, in seconds | Not in the data |
+|---|---|---|---|
+| `hkg` | Hong Kong | 300 | |
+| `tpe` | Taipei Taoyuan | 300 | Boarding states |
+| `hnd` | Tokyo Haneda | 600 | Counters and next-day flights of domestic routes |
+| `nrt` | Tokyo Narita | 300 | Stops on the way, gates for the next day |
+| `dxb` | Dubai International | 600 | Counters |
+| `osl` | Oslo | 300 | Terminals, codeshare numbers, boarding states |
+
+They cost no quota. Change the time with `refreshByProvider`. Haneda and Dubai send large files, so they are asked less often.
+
+Oslo uses the open data of the Norwegian airport operator: [Flight data from Avinor](https://www.avinor.no). Its [terms](https://partner.avinor.no/en/services/flight-data/) require the source to be named next to the flights, so the details show `DATA FROM AVINOR` at the bottom, and `fids status` has the full line with the address.
+
+The others use the public data of the airports' own websites. These are not official interfaces, and their format may change. The websites of Haneda and Narita only mention personal use as allowed ([Haneda](https://tokyo-haneda.com/en/site_policy), [Narita](https://www.narita-airport.jp/zh-tc/copyright/)). Read the terms of each airport before you show its flights in public or commercially.
 
 ## Other airports
 

@@ -12,15 +12,19 @@ public func makeProvider(_ config: Config) throws -> Provider {
         return AeroDataBox(airport: config.airport, fallback: config.fallback.isEmpty ? nil : try makeProvider(spare))
     case "hkg": return HongKong()
     case "tpe": return Taoyuan()
+    case "hnd": return Haneda()
+    case "nrt": return Narita()
+    case "dxb": return Dubai()
+    case "osl": return Oslo()
     case "command":
         guard !config.command.isEmpty else { throw FIDSError("provider \"command\" needs a \"command\" array") }
         return CommandProvider(command: config.command)
     case "demo": return Demo()
-    default: throw FIDSError("unknown provider \"\(config.provider)\", use aerodatabox, hkg, tpe, command or demo")
+    default: throw FIDSError("unknown provider \"\(config.provider)\", use aerodatabox, hkg, tpe, hnd, nrt, dxb, osl, command or demo")
     }
 }
 
-let userAgent = "e05-fids/1.2.2"
+let userAgent = "e05-fids/1.2.3"
 
 func download(_ address: String) async throws -> Data {
     var request = URLRequest(url: URL(string: address)!, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 25)
@@ -56,11 +60,8 @@ public final class HongKong: Provider {
 
     public func fetch(now: Date) async throws -> Schedule {
         let day = format("yyyy-MM-dd", Self.zone)
-        var dates = [now]
-        // Late in the evening the board already needs tomorrow's first flights.
-        if calendar(Self.zone).component(.hour, from: now) >= 18 { dates.append(now.addingTimeInterval(86400)) }
         var days = [Day]()
-        for d in dates {
+        for d in boardDays(now, Self.zone) {
             let raw = try await download(Self.base + "flights?date=\(day.string(from: d))&lang=en&cargo=false&arrival=false")
             days += try JSONDecoder().decode([Day].self, from: raw)
         }
@@ -116,13 +117,8 @@ public final class HongKong: Provider {
             guard let at, at != scheduled else { return (.scheduled, nil) }
             return (at.timeIntervalSince(scheduled) >= 900 ? .delayed : .estimated, at)
         }
-        if lower.contains("boarding soon") { return (.boardingSoon, nil) }
-        if lower.contains("final call") { return (.finalCall, nil) }
-        if lower.contains("boarding") { return (.boarding, nil) }
-        if lower.contains("gate closed") { return (.gateClosed, nil) }
-        if lower.contains("cancel") { return (.cancelled, nil) }
-        if lower.contains("delay") { return (.delayed, at) }
-        return (.scheduled, nil)
+        let status = meaning(text) ?? .scheduled
+        return (status, status == .delayed ? at : nil)
     }
 }
 

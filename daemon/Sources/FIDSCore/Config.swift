@@ -1,14 +1,14 @@
 import Foundation
 
 public struct Config: Codable, Equatable {
-    /// "aerodatabox", "hkg", "tpe", "command" or "demo".
+    /// "aerodatabox", "hkg", "tpe", "hnd", "nrt", "dxb", "osl", "command" or "demo".
     public var provider = "aerodatabox"
     /// For provider "aerodatabox": the airport, and the provider that takes over while no key has quota. Empty means none.
     public var airport = "PEK", fallback = "hkg"
     /// Seconds between downloads. Values below 30 are raised to 30.
     public var refreshSeconds = 1800
-    /// The same for single providers, by name. The public feeds are free and change every few minutes.
-    public var refreshByProvider = ["hkg": 300, "tpe": 300]
+    /// The same for single providers, by name. The public feeds are free and change every few minutes. Haneda and Dubai send large files.
+    public var refreshByProvider = ["hkg": 300, "tpe": 300, "nrt": 300, "osl": 300, "hnd": 600, "dxb": 600]
     /// Seconds each page of six flights stays on the badge.
     public var pageSeconds = 12
     /// Five pages. A badge that holds fewer gets as many as it says.

@@ -29,16 +29,20 @@ func row(_ i: Int) -> [String] {
 }
 func text(_ s: String, _ n: Int) -> String { var d = Data(); d.field(s, n); equal(d.count, n); return String(decoding: d.prefix { $0 != 0 }, as: UTF8.self) }
 
-if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "live" {
+if CommandLine.arguments.count >= 3, CommandLine.arguments[1] == "live" {
     // Real downloads, through the firmware's parser and renderer, to PPM pictures.
-    for provider in ["hkg", "tpe", "aerodatabox"] {           // the last one spends one call of the RapidAPI quota
-        var c = Config(); c.provider = provider
+    let named = Array(CommandLine.arguments.dropFirst(3))      // "aerodatabox" spends one call of the RapidAPI quota
+    for provider in named.isEmpty ? ["hkg", "tpe", "hnd", "nrt", "dxb", "osl"] : named {
+        var c = Config(); c.provider = provider; c.language = "zh"
         let now = Date(), s = try await makeProvider(c).fetch(now: now)
         reset()
         let payload = s.payload(c, now: now)
         equal(deliver(payload), 0)
         equal(Int(sim_flights()), s.current(c, now: now).count)
         print("\(provider): \(s.flights.count) listed, \(sim_flights()) on the badge, \(payload.count) bytes, first \(sim_flights() > 0 ? row(0).joined(separator: "|") : "-")")
+        let plain = s.flights.map { ($0, $0.inChinese()) }
+        let missing = Set(plain.filter { $0.city == $1.city }.map(\.0.place) + plain.filter { !$0.stop.isEmpty && $0.stopCity == $1.stopCity }.map(\.0.stop))
+        print("  no Chinese name: \(missing.sorted()), \(Set(plain.filter { $0.airline == $1.airline }.map { "\($0.0.number.prefix(2)) \($0.0.airline)" }).sorted())")
         for r in sim_flights() > 0 ? [-1, 0, 3] : [-1] {
             var px = [UInt16](repeating: 0, count: 360 * 360)
             sim_render(Int32(r), &px)
@@ -93,6 +97,57 @@ equal(out.map(\.number), ["JX12", "CI100", "CI116", "BR102", "CI128", "BR67"]); 
 equal([out[5].place, out[5].city, out[5].stop, out[5].stopCity, out[5].footnote], ["LHR", "London", "BKK", "Bangkok", "TG6303"])       // where it ends, and the stop on the way
 equal([out[5].inChinese().city, out[5].inChinese().stopCity, out[5].inChinese([]).stopCity], ["伦敦", "曼谷", "Bangkok"])
 
+// Numbers, names and counters as the four feeds below write them
+equal(["NH0815", "H9 766  A", "FYC728", "U6 802"].map(flightNumber), ["NH815", "H9766A", "FYC728", "U6802"])
+equal([cityName("SEOUL（INCHEON）", "ICN"), cityName(" Moscow (Vnukovo)", "VKO"), cityName("NEWYORK/NEWARK", "EWR"), cityName("Hagi/Iwami", "IWJ")], ["Seoul", "Moscow", "Newark", "Hagi"])
+equal([[""], ["D"], ["D", "E"], ["C", "D", "E"], ["F", "G", "H", "I", "K"], ["A", "B", "D"], ["A", "C", "D"]].map(counters), ["", "D", "D/E", "C-E", "F-I", "A/B", "A"])
+let evening = ISO8601DateFormatter().date(from: "2026-12-31T09:00:00Z")!
+equal([boardDays(evening, Haneda.zone).count, boardDays(evening, Dubai.zone).count], [2, 1])
+func clock(_ d: Date?, _ zone: TimeZone) -> String { d.map(format("dd HH:mm", zone).string) ?? "-" }
+func brief(_ list: [Flight], _ zone: TimeZone) -> [String] { list.map { "\($0.number) \($0.place) \(clock($0.scheduled, zone)) \(clock($0.estimated, zone)) \($0.status) \($0.terminal) \($0.gate) \($0.desk)|\($0.footnote)|\($0.stop)" } }
+
+// Haneda: three-letter airline codes, the city code of Sapporo, gates with leading zeros
+func haneda(_ flights: String, _ place: String, _ city: String, _ time: String, _ changed: String, _ state: String, _ gate: String, _ desk: String) -> String {
+    let codes = flights.split(separator: " ").map { #"{"ＡＬコード":"\#($0.prefix(3))","ＡＬ和名称":"","ＡＬ英名称":"SOME AIRLINES","便名":"\#($0.dropFirst(3))"}"# }.joined(separator: ",")
+    return #"{"航空会社":[\#(codes)],"行先地空港コード":"\#(place)","行先地空港英名称":"\#(city)","経由地空港コード":"","経由地空港英名称":"","定刻":"2026/12/31 \#(time):00","変更時刻":"\#(changed)","ターミナル区分":"3","備考訳名称":{"en":"\#(state)"},"ゲート番号コード":"\#(gate)"\#(desk)}"#
+}
+let hnd = [haneda("ANA0110 SIA5916 THA6096 UAL7910", "JFK", "NEW YORK(JFK)", "11:35", "2026/12/31 11:34:00", "Departed", "108B", #","チェックインカウンター番号":"P/Q/R/T""#),
+           haneda("SKY0717", "SPK", "Sapporo", "17:15", "2026/12/31 17:25:00", "Delayed", "019", ""), haneda("JAL0025", "PEK", "BEIJING CAPITAL", "17:00", "2026/12/31 20:45:00", "Check In", "", ""),
+           haneda("DAL0008", "HNL", "HONOLULU", "20:00", "2026/12/31 19:50:00", "", "", ""), haneda("ZZZ0012", "ITM", "Osaka", "23:00", "", "Now Boarding", "", ""), haneda("CCA0168", "PEK", "BEIJING CAPITAL", "23:10", "", "Canceled", "", "")]
+let tokyo = Haneda.parse(try JSONDecoder().decode(Haneda.File.self, from: Data(#"{"flight_info":[\#(hnd.joined(separator: ","))]}"#.utf8)).flight_info)
+equal(brief(tokyo, Haneda.zone), ["NH110 JFK 31 11:35 31 11:34 departed T3 108B P-R|SQ5916 TG6096|", "BC717 CTS 31 17:15 31 17:25 delayed T3 19 ||", "JL25 PEK 31 17:00 31 20:45 delayed T3  ||",
+                                   "DL8 HNL 31 20:00 31 19:50 estimated T3  ||", "ZZZ12 ITM 31 23:00 - boarding T3  ||", "CA168 PEK 31 23:10 - cancelled T3  ||"])
+equal([tokyo[0].city, tokyo[0].airline, tokyo[4].airline, tokyo[1].inChinese().city], ["New York", "All Nippon Airways", "Some Airlines", "札幌"])
+
+// Narita: a change past midnight, moved counters, and an answer without the fields that come later
+let nrt = """
+{"flights":{"hasNextPage":false,"data":[
+{"flightCode":"NH0815","airline":{"2LetterCode":"NH","name":"ANA"},"date":"2026-12-31","scheduledTime":"23:50","changeScheduledTime":"00:20","airport":{"original":{"3LetterCode":"ICN","name":"SEOUL（INCHEON）"}},"terminalKey":"T1","gate":[{"gateNo":"22"}],"status":{"status":"NEW TIME"},"checkInCounterOrArrivalLobby":{"nameOfCheckInOrArrival":[{"name":"D"}],"changeNameOfCheckInOrArrival":[{"name":"D"},{"name":"E"}]},"codeShare":[{"codeShareNo":"JL5203"},{"codeShareNo":"DL0788"},{"codeShareNo":"AF1"}]},
+{"flightCode":"TR0875","airline":{"2LetterCode":"TR","name":"SCOOT"},"date":"2026-12-31","scheduledTime":"18:00","changeScheduledTime":"","airport":{"original":{"3LetterCode":"TPE","name":"TAIPEI"}},"terminalKey":"T1","gate":[],"status":{"status":"GO TO GATE"},"checkInCounterOrArrivalLobby":{"nameOfCheckInOrArrival":[],"changeNameOfCheckInOrArrival":[]},"codeShare":[]},
+{"flightCode":"QF0062","airline":{"2LetterCode":"QF","name":"QANTAS"},"date":"2027-01-01","scheduledTime":"06:00","airport":{"original":{"3LetterCode":"BNE","name":"BRISBANE"}},"terminalKey":"T2"}]}}
+"""
+let narita = Narita.parse(try JSONDecoder().decode(Narita.Answer.self, from: Data(nrt.utf8)).flights.data)
+equal(brief(narita, Narita.zone), ["NH815 ICN 31 23:50 01 00:20 delayed T1 22 D/E|JL5203 DL788|", "TR875 TPE 31 18:00 - boardingSoon T1  ||", "QF62 BNE 01 06:00 - scheduled T2  ||"])
+
+// Dubai: local times that claim to be UTC, arrivals and the second airport left out
+func dubai(_ rest: String, _ flag: String = "D", _ home: String = "DXB") -> String { #"{"arrivalDepartureFlag":"\#(flag)","homePort":"\#(home)","aircraftTerminal":"3",\#(rest)}"# }
+let dxb = [dubai(#""flightNumber":"EK 205","airlineCode_iata":"EK","airlineName":"Emirates","destination_iata":"JFK","destinationName":"New York","via_iata":"MXP","viaName":"Milan","gateNumber":"A21","flightStatus":"Gate Open","jointFlightNumber":"QF 8205\tAZ 7000\tTP 1","scheduledoffblockTime":"2026-12-31T09:45:00Z","estimatedOffBlockTime":"2026-12-31T09:45:00Z""#),
+           dubai(#""flightNumber":"FYC728","airlineName":"Fly Cham","destination_iata":"DAM","destinationName":"Damascus","flightStatus":"Estimated","scheduledoffblockTime":"2026-12-31T10:00:00Z","estimatedOffBlockTime":"2026-12-31T10:40:00Z""#),
+           dubai(#""flightNumber":"EK 1","flightStatus":"Landed""#, "A"), dubai(#""flightNumber":"U6 802","destination_iata":"SVX","scheduledoffblockTime":"2026-12-31T10:00:00Z""#, "D", "DWC")]
+let gulf = Dubai.parse(try JSONDecoder().decode(Dubai.File.self, from: Data(#"{"Flights":[\#(dxb.joined(separator: ","))]}"#.utf8)).Flights)
+equal(brief(gulf, Dubai.zone), ["EK205 JFK 31 09:45 - boardingSoon T3 A21 |QF8205 AZ7000|MXP", "FYC728 DAM 31 10:00 31 10:40 delayed T3  ||"]); equal([gulf[0].stopCity, gulf[1].airline], ["Milan", "Fly Cham"])
+equal(gulf[0].scheduled, ISO8601DateFormatter().date(from: "2026-12-31T05:45:00Z")!)
+
+// Oslo: Latin-1, UTC, stops on the way, a round trip, and the name of the source
+func oslo(_ number: String, _ time: String, _ rest: String) -> String { "<flight><airline>\(number.prefix(2))</airline><flight_id>\(number)</flight_id><schedule_time>2026-12-31T\(time):00Z</schedule_time><arr_dep>D</arr_dep>\(rest)</flight>" }
+let osl = "<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?><airport name=\"OSL\"><flights>" + oslo("WF141", "07:15", "<airport>OSL</airport><via_airport>SOG,SDN</via_airport><check_in>1-3</check_in><gate>A26</gate><status code=\"D\" time=\"2026-12-31T07:09:39Z\"/>")
+    + oslo("WF163", "23:30", "<airport>AES</airport><via_airport>HOV</via_airport><status code=\"E\" time=\"2026-12-31T23:35:00Z\"/><delayed>Y</delayed>") + oslo("XX1", "08:00", "<airport>BGO</airport><status code=\"C\"/>") + "</flights></airport>"
+let north = try Oslo.parse(osl.data(using: .isoLatin1)!, cities: ["AES": "Ålesund"], airlines: ["XX": "Test Air"])
+equal(brief(north, Oslo.zone), ["WF141 SDN 31 08:15 31 08:09 departed  A26 1-3|DATA FROM AVINOR|SOG", "WF163 AES 01 00:30 01 00:35 delayed   |DATA FROM AVINOR|HOV", "XX1 BGO 31 09:00 - cancelled   |DATA FROM AVINOR|"])
+equal([north[1].city, north[2].airline, north[2].inChinese().city], ["Ålesund", "Test Air", "卑尔根"])
+let names = "<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?><airportNames><airportName code=\"AAR\" name=\"Århus\"/></airportNames>"
+equal(try Oslo.nodes(names.data(using: .isoLatin1)!, "//airportName").first?.attribute(forName: "name")?.stringValue, "Århus")
+
 // External command and configuration
 let custom = try CommandProvider.parse(Data(#"{"airport":"SIN","name":"Singapore","timezone":"Asia/Singapore","flights":[{"scheduled":"2026-12-29T20:15:00+08:00","number":"SQ 12","place":"LAX","gate":"A1","status":"Boarding"}]}"#.utf8), now: Date())
 equal(custom.name, "SINGAPORE  SIN"); equal(custom.flights[0].number, "SQ12"); equal(custom.flights[0].status, .boarding)
@@ -103,7 +158,7 @@ equal(partial.screenSeconds, 60); equal(partial.refreshSeconds, 30); equal(parti
 equal(try JSONDecoder().decode(Config.self, from: JSONEncoder().encode(Config())), Config())
 // Pace: each public feed has its own, also while it stands in for an airport without quota
 let paced = try JSONDecoder().decode(Config.self, from: Data(#"{"refreshSeconds":3600,"refreshByProvider":{"HKG":120,"command":5}}"#.utf8))
-equal(paced.refreshByProvider, ["hkg": 120, "tpe": 300, "command": 30]); equal(paced.interval(after: nil), 3600); equal(partial.interval(after: nil), 300)
+equal(["hkg", "tpe", "command", "hnd"].map { paced.refreshByProvider[$0] }, [120, 300, 30, 600]); equal(paced.interval(after: nil), 3600); equal(partial.interval(after: nil), 300)
 var standIn = Schedule(iata: "HKG", name: "", zone: HongKong.zone, flights: [], fetched: Date()); equal(paced.interval(after: standIn), 3600)
 func stale(_ s: Schedule, _ c: Config) -> Int { let p = s.payload(c, now: Date()); return Int(p[40]) | Int(p[41]) << 8 }
 equal(stale(standIn, paced), 10800); standIn.note = "no quota"; equal(paced.interval(after: standIn), 120); equal(stale(standIn, paced), 1800)
@@ -291,4 +346,4 @@ gate.started(); equal(gate.open, false); equal(gate.held, false); gate.expired()
 gate.seen(lit: false); equal(gate.open, false); equal(gate.held, true)         // dark: wait
 gate.woken(); equal(gate.open, true); gate.started(); gate.seen(lit: false); equal(gate.held, false)
 gate.expired(); gate.connected(); equal(gate.open, false); equal(gate.held, false)              // a new connection has to answer first
-print("PASS: download pacing, battery readings, Chinese names and characters, text fields, HKG, TPE and AeroDataBox parsing, key rotation and quota fallback, command provider, config, Swift to firmware interop at 5 packet sizes, damaged upload")
+print("PASS: download pacing, battery readings, Chinese names and characters, text fields, HKG, TPE, HND, NRT, DXB, OSL and AeroDataBox parsing, key rotation and quota fallback, command provider, config, Swift to firmware interop at 5 packet sizes, damaged upload")
